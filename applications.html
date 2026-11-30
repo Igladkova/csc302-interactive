@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Applications</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Spline+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: a header, a wrapping row of module tabs, then the active module: plot column (left, wide) and
+   control column (right); the description sits under the plot. One column on phones.
+   Same visual language as the Ch 6-8 course tools (Okabe-Ito palette, Spline Sans + JetBrains Mono). */
+:root {
+  --bg: #F6F8FB; --surface: #FFFFFF; --ink: #1F2433; --muted: #5B6478; --line: #D9DEE7; --grid: #E8ECF2; --focus: #0072B2;
+  --exact: #1F2433; --err: #D55E00; --hl: #FFF3D6;
+  --c1: #0072B2; --c2: #E69F00; --c3: #009E73; --c4: #CC79A7; --c5: #56B4E9; --c6: #D55E00; --c7: #7A5195;
+  --display: "Spline Sans", "Segoe UI", system-ui, sans-serif;
+  --body: "Spline Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121722; --surface: #1A2130; --ink: #E6EAF2; --muted: #9AA4B8; --line: #2D3648; --grid: #232B3B; --focus: #56B4E9;
+  --exact: #E6EAF2; --err: #FF8A4C; --hl: #3A3220;
+  --c1: #56B4E9; --c2: #F5B935; --c3: #2DC79A; --c4: #E39BC4; --c5: #9ED8F6; --c6: #FF8A4C; --c7: #B79AE0; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #121722; --surface: #1A2130; --ink: #E6EAF2; --muted: #9AA4B8; --line: #2D3648; --grid: #232B3B; --focus: #56B4E9;
+  --exact: #E6EAF2; --err: #FF8A4C; --hl: #3A3220;
+  --c1: #56B4E9; --c2: #F5B935; --c3: #2DC79A; --c4: #E39BC4; --c5: #9ED8F6; --c6: #FF8A4C; --c7: #B79AE0; color-scheme: dark }
+
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+html, body { margin: 0 }
+body { background: var(--bg); color: var(--ink); font: 15px/1.5 var(--body) }
+.wrap { max-width: 1240px; margin: 0 auto; padding-inline: 20px; padding-block: 18px 40px; display: grid; gap: 16px }
+header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 20px }
+h1 { font: 700 1.5rem/1.15 var(--display); margin: 0; letter-spacing: -0.01em; text-wrap: balance }
+h2 { font: 700 1.15rem/1.2 var(--display); margin: 0; text-wrap: balance }
+.sub { color: var(--muted); margin: 0; font-size: 0.92rem }
+a { color: var(--focus) }
+.nav { font-size: 1.08rem; font-weight: 500 }
+nav.tabs { display: flex; flex-wrap: wrap; gap: 6px }
+nav.tabs button { font: 500 0.88rem var(--body); color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; cursor: pointer }
+nav.tabs button[aria-selected="true"] { background: var(--ink); color: var(--surface); border-color: var(--ink) }
+.module { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 16px; align-items: start }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-width: 0 }
+.plots { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; min-width: 0 }
+.plotbox { min-width: 0; grid-column: 1 / -1 }
+.plotbox.half { grid-column: auto }
+.ctrl > .matrix, .btns > .ctrl { justify-self: start }
+.plotbox .cap { font-size: 0.78rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px }
+canvas { display: block; width: 100%; max-width: 100%; border-radius: 6px; touch-action: none }
+.ctrls { display: grid; gap: 12px; align-content: start }
+.ctrl { display: grid; gap: 4px }
+.ctrl > label, .ctrl .lab { font-size: 0.88rem; display: flex; justify-content: space-between; gap: 10px }
+.ctrl .val { font-family: var(--mono); font-variant-numeric: tabular-nums }
+.ctrl input[type=range] { width: 100%; accent-color: var(--focus) }
+select, input[type=number], input[type=text] { font: inherit; color: inherit; width: 100%; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg) }
+.btns { display: flex; flex-wrap: wrap; gap: 8px }
+button.b { font: 600 0.9rem var(--body); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 13px; cursor: pointer }
+button.b.primary { background: var(--ink); color: var(--surface); border-color: var(--ink) }
+.check { display: flex; align-items: center; gap: 8px; font-size: 0.9rem }
+.check input { accent-color: var(--focus); margin: 0 }
+.matrix { display: inline-grid; gap: 4px; font-family: var(--mono) }
+.matrix input { width: 5.4em; padding: 4px 5px; text-align: right; font-family: var(--mono); font-size: 0.85rem }
+.readout { font-family: var(--mono); font-size: 0.82rem; font-variant-numeric: tabular-nums; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; overflow-x: auto; white-space: pre; line-height: 1.45; max-height: 360px; overflow-y: auto }
+.readout .hl { background: var(--hl) }
+.readout table { border-collapse: collapse }
+.readout td, .readout th { padding: 1px 8px; text-align: right; white-space: nowrap }
+.readout th { color: var(--muted); font-weight: 600 }
+.desc { font-size: 0.92rem; max-width: 75ch }
+.desc p { margin: 0 0 8px }
+.desc .ref { color: var(--muted); font-size: 0.85rem }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.8rem; color: var(--muted) }
+.legend span::before { content: ""; display: inline-block; width: 16px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; background: var(--c) }
+footer { font-size: 0.8rem; color: var(--muted) }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
+@media (max-width: 880px) { .module { grid-template-columns: minmax(0, 1fr) } }
+@media (max-width: 560px) { .plotbox.half { grid-column: 1 / -1 } }
+
+/* walkthrough videos (UI.videos) */
+.videos { margin: 0 0 12px }
+.video { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 0 0 8px }
+.video summary { cursor: pointer; display: flex; justify-content: space-between; gap: 12px; font-weight: 600; color: var(--focus) }
+.video .vlen { font: 600 0.8rem var(--mono); color: var(--muted) }
+.video .howto { font-size: 0.9rem; margin: 8px 0 }
+.video video { width: 100%; border-radius: 6px; background: #000; display: block }
+.video .vlinks { font-size: 0.85rem; margin: 6px 0 0 }
+
+/* tabs that show another course page in full width (module.embed) */
+.module.full { grid-template-columns: minmax(0, 1fr) }
+/* overview tab (module.landing): picture left, description right */
+.module.landing { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) }
+.module.landing .desc { margin-top: 8px }
+@media (max-width: 880px) { .module.landing { grid-template-columns: minmax(0, 1fr) } }
+.panel.embed iframe { display: block; width: 100%; height: calc(100vh - 150px); min-height: 640px; border: 0; border-radius: 6px }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 14px }
+.card h2 a { color: var(--ink); text-decoration: none }
+.card h2 a:hover { text-decoration: underline }
+.card .num { font: 600 0.78rem var(--mono); color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase }
+.card ul { margin: 8px 0 0; padding-left: 18px; font-size: 0.9rem }
+.card li { margin: 2px 0 }
+.card p { margin: 6px 0 0; font-size: 0.9rem; color: var(--muted) }
+.card.new { border-color: var(--focus) }
+.intro { font-size: 0.95rem }
+.intro p { margin: 0 0 8px }
+h2.sec { margin-top: 6px }
+.box { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px }
+.box ul { margin: 0; padding-left: 20px }
+.box li { margin: 4px 0; font-size: 0.95rem }
+.box li span { color: var(--muted) }
+header.infohead { display: grid; grid-template-columns: minmax(0, 3.3fr) minmax(0, 1fr); gap: 16px; align-items: end }
+header.infohead .nav { margin: 0 }
+@media (max-width: 760px) { header.infohead { grid-template-columns: minmax(0, 1fr) } }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="infohead"><div><h1>Applications</h1><p class="sub">CSc 302 · interactive demos of real problems, one section per chapter · CCNY</p></div><p class="nav"><a href="index.html">Interactive modules</a> · <a href="csc302_info.html">CSc 302 Info</a> · <a href="unit_summaries.html">Unit summaries</a> · <a href="multivariable_calculus.html">Calc pages</a></p></header>
+<div class="intro"><p>Each demo applies the methods of one chapter to a real problem. Every card lists the scenarios of its demo; a link of the form <code>page.html#scenario</code> opens that scenario directly.</p></div>
+<h2 class="sec">Heath Chapter 2 · Linear Systems</h2>
+<div class="cards">
+<section class="panel card"><div class="num">Heath Ch 2 · circuits, Cholesky</div><h2><a href="ch02_resistor-network.html">Resistor Network</a></h2><p>Find the node voltages of a grid of resistors from Kirchhoff&#x27;s and Ohm&#x27;s laws by Cholesky; a grounded vs a floating (singular) network, and how the node numbering sets the fill-in.</p><ul><li><a href="ch02_resistor-network.html#currents">Currents and effective resistance</a></li><li><a href="ch02_resistor-network.html#floating">Floating network: a singular matrix</a></li><li><a href="ch02_resistor-network.html#fill-in">Numbering and fill-in</a></li></ul></section>
+<section class="panel card"><div class="num">Heath Ch 2 · conditioning, solve vs inv</div><h2><a href="ch02_deblurring.html">Deblurring a Barcode</a></h2><p>Recover a sharp barcode from a blurred scan by solving Ax = b with an ill-conditioned blur matrix: why solve beats inv(A)·b, why a small residual does not mean a small error, and how regularization makes the barcode readable.</p><ul><li><a href="ch02_deblurring.html#solve-vs-inv">solve vs inv: same data, different accuracy</a></li><li><a href="ch02_deblurring.html#residual">Small residual, wrong answer</a></li><li><a href="ch02_deblurring.html#regularize">Reading the barcode: regularization (preview of Ch 3)</a></li></ul></section>
+</div>
+<h2 class="sec">Heath Chapter 3 · Linear Least Squares</h2>
+<div class="cards">
+<section class="panel card"><div class="num">Heath Ch 3 · harmonic analysis</div><h2><a href="ch03_tides.html">Tide Prediction</a></h2><p>Fit the tidal constituents of the Battery, New York Harbor, to gauge readings by least squares and predict the next week; nearly parallel columns in a short record, and what the sampling lets the data see.</p><ul><li><a href="ch03_tides.html#fit">Fit two weeks, predict the next one</a></li><li><a href="ch03_tides.html#short-record">Too short a record: nearly parallel columns</a></li><li><a href="ch03_tides.html#sampling">Sampling and gaps: what the readings can see</a></li></ul></section>
+<section class="panel card"><div class="num">Heath Ch 3 · tomography, SVD</div><h2><a href="ch03_ct-scanner.html">A Tiny CT Scanner</a></h2><p>Reconstruct a 16 × 16 image from X-ray sums along lines: least squares with a full scan, rank deficiency and the null space with too few angles, and truncated SVD with limited angles and noise.</p><ul><li><a href="ch03_ct-scanner.html#scan">A full scan: least squares</a></li><li><a href="ch03_ct-scanner.html#few-angles">Too few angles: rank deficiency and the null space</a></li><li><a href="ch03_ct-scanner.html#truncated-svd">Limited angles and noise: truncated SVD</a></li></ul></section>
+</div>
+<h2 class="sec">Heath Chapter 4 · Eigenvalue Problems</h2>
+<div class="cards">
+<section class="panel card"><div class="num">Heath Ch 4 · vibration modes, Kx = ω²Mx</div><h2><a href="ch04_building-vibrations.html">Why Buildings Sway</a></h2><p>Find the natural periods and mode shapes of a tower from a generalized symmetric eigenproblem; earthquake resonance and a tuned mass damper on the roof, and how a soft storey changes the first mode.</p><ul><li><a href="ch04_building-vibrations.html#modes">Mode shapes and natural periods</a></li><li><a href="ch04_building-vibrations.html#resonance">Earthquake resonance and a tuned mass damper</a></li><li><a href="ch04_building-vibrations.html#soft-story">A soft storey: where the drift goes</a></li></ul></section>
+<section class="panel card"><div class="num">Heath Ch 4 · graph Laplacian, Fiedler vector</div><h2><a href="ch04_spectral-clustering.html">Finding Communities in a Network</a></h2><p>Split a network into communities by the signs of the Fiedler vector of its graph Laplacian; what happens when λ₂ and λ₃ are close, and why spectral clustering separates two rings where k-means cannot.</p><ul><li><a href="ch04_spectral-clustering.html#two-communities">Two communities: the sign of the Fiedler vector</a></li><li><a href="ch04_spectral-clustering.html#three-communities">Three communities: when λ₂ and λ₃ are close</a></li><li><a href="ch04_spectral-clustering.html#two-rings">Two rings: where k-means fails</a></li></ul></section>
+</div>
+<h2 class="sec">Heath Chapter 5 · Nonlinear Equations</h2>
+<div class="cards">
+<section class="panel card"><div class="num">Heath Ch 5 · orbits, Newton&#x27;s starting guess</div><h2><a href="ch05_kepler.html">Where Is the Planet? Kepler&#x27;s Equation</a></h2><p>Solve Kepler&#x27;s equation M = E − e sin E for the position of a planet, satellite or comet at a given time: Newton at every time step, why it fails near perihelion of a very eccentric orbit without a good start, and a safeguarded hybrid of Newton and bisection.</p><ul><li><a href="ch05_kepler.html#orbit">An orbit in motion: Newton at every time step</a></li><li><a href="ch05_kepler.html#eccentric">Eccentric orbits: Newton needs a good start</a></li><li><a href="ch05_kepler.html#hybrid">Bisection, secant, Newton and a safeguarded hybrid</a></li></ul></section>
+<section class="panel card"><div class="num">Heath Ch 5 · robotics, Newton for systems</div><h2><a href="ch05_parallel-robot.html">Where Is the Platform? A Parallel Robot</a></h2><p>Find the pose of a 3-RPR parallel robot&#x27;s platform from its three leg lengths, a 3 × 3 nonlinear system solved by Newton at every time step; up to six assembly modes for the same legs, and what a singular Jacobian does to the robot and to Newton.</p><ul><li><a href="ch05_parallel-robot.html#track">Where is the platform? Newton at every time step</a></li><li><a href="ch05_parallel-robot.html#assembly-modes">Assembly modes: several platforms, the same legs</a></li><li><a href="ch05_parallel-robot.html#singularity">A singular pose: when the legs lose control</a></li></ul></section>
+<section class="panel card"><div class="num">Heath Ch 5 · robotics, inverse and forward kinematics</div><h2><a href="ch05_five-bar-robot.html">A Five-Bar Drawing Robot</a></h2><p>Draw shapes with a two-motor five-bar robot: Newton for the motor angles at every pen point, the four working modes for one pen position, and the two singularities, the edge of the workspace and the dead spot where the forearms line up.</p><ul><li><a href="ch05_five-bar-robot.html#draw">Drawing a shape: Newton for the motor angles</a></li><li><a href="ch05_five-bar-robot.html#modes">Four ways to hold the pen: working modes</a></li><li><a href="ch05_five-bar-robot.html#singularities">Edges and dead spots: the two singularities</a></li></ul></section>
+</div>
+<h2 class="sec">Heath Chapter 6 · Optimization</h2>
+<div class="cards">
+<section class="panel card"><div class="num">Heath Ch 6 · nonlinear least squares</div><h2><a href="ch06_gps-positioning.html">GPS Positioning</a></h2><p>Find a receiver&#x27;s position and clock bias from satellite pseudoranges by Gauss–Newton; how satellite geometry sets the accuracy.</p><ul><li><a href="ch06_gps-positioning.html#gauss-newton-fix">Position fix by Gauss–Newton (vs Newton and steepest descent)</a></li><li><a href="ch06_gps-positioning.html#geometry">Satellite geometry and accuracy (DOP)</a></li></ul></section>
+<section class="panel card"><div class="num">Heath Ch 6 · inverse kinematics</div><h2><a href="robot_arm_explorer.html">Robot Arm Reaching</a></h2><p>Choose joint angles that bring the hand to a target with Newton, Gauss–Newton and Levenberg–Marquardt; local minima, redundancy and moving along a line.</p><ul><li><a href="robot_arm_explorer.html#reach">Reachable target: two solutions, elbow up or down</a></li><li><a href="robot_arm_explorer.html#far">Unreachable target (f* &gt; 0, large residual)</a></li><li><a href="robot_arm_explorer.html#hole">Target in the dead zone</a></li><li><a href="robot_arm_explorer.html#redundant">Redundant 3-link arm (pseudoinverse step)</a></li><li><a href="robot_arm_explorer.html#pillar">Pillar in the way: local minima</a></li><li><a href="robot_arm_explorer.html#line">Moving along a straight line: waypoints, interpolated θ₁(t), θ₂(t)</a></li></ul></section>
+<section class="panel card"><div class="num">Heath Ch 6 · machine learning</div><h2><a href="logistic_regression_explorer.html">Logistic Regression Training</a></h2><p>Train a two-feature classifier by minimizing the cross-entropy loss with gradient descent, Newton, BFGS, conjugate gradient and SGD.</p><ul><li><a href="logistic_regression_explorer.html#overlap">Overlapping classes: Newton, BFGS and gradient descent</a></li><li><a href="logistic_regression_explorer.html#scaled">Unscaled features: conditioning and standardization</a></li><li><a href="logistic_regression_explorer.html#correlated">Correlated features: a narrow valley, conjugate gradient</a></li><li><a href="logistic_regression_explorer.html#separable">Separable classes: no minimizer, regularization λ</a></li><li><a href="logistic_regression_explorer.html#sgd">Stochastic gradient descent: batch size and step size</a></li></ul></section>
+</div>
+<h2 class="sec">Heath Chapter 7 · Interpolation</h2>
+<div class="cards">
+<section class="panel card"><div class="num">Heath Ch 7 · paths and letter shapes</div><h2><a href="curves_explorer.html">Curves Through Points</a></h2><p>Fly a drone through waypoints and draw letters from control points: piecewise linear, polynomial, spline and PCHIP interpolation vs Bézier and B-spline curves.</p><ul><li><a href="curves_explorer.html#gates">Drone through gates: corners, overshoot and a no-fly zone</a></li><li><a href="curves_explorer.html#uneven">Uneven spacing: uniform, chord-length and centripetal parameters</a></li><li><a href="curves_explorer.html#many">Many waypoints: one polynomial (Runge) vs a spline</a></li><li><a href="curves_explorer.html#letterS">Letter S: Bézier and B-spline control points, local control</a></li><li><a href="curves_explorer.html#digit2">Digit 2: a sharp corner from a repeated control point</a></li></ul></section>
+<section class="panel card"><div class="num">Heath Ch 7 · 2-D interpolation</div><h2><a href="image_zoom_explorer.html">Image Zoom</a></h2><p>Shrink an image and enlarge it again by nearest neighbour, bilinear, bicubic, cubic spline and PCHIP interpolation, one row and one column at a time.</p><ul><li><a href="image_zoom_explorer.html#sunset">Sunset photo: error vs pixel size</a></li><li><a href="image_zoom_explorer.html#photo">Scene with edges: RMS error vs what the eye sees</a></li><li><a href="image_zoom_explorer.html#logo">CCNY logo: small text lost below the pixel size</a></li><li><a href="image_zoom_explorer.html#zone">Zone plate: aliasing from sampling</a></li><li><a href="image_zoom_explorer.html#beaver">CCNY beaver: overshoot and halos at sharp edges, PCHIP</a></li></ul></section>
+<section class="panel card"><div class="num">Heath Ch 7 · resampling a track</div><h2><a href="flight_tracking_explorer.html">Flight Tracking</a></h2><p>Resample irregular position reports of a JFK–Lisbon flight onto an equally spaced time grid: linear and spline interpolation in lat/lon, great-circle (slerp) and spline in x, y, z.</p><ul><li><a href="flight_tracking_explorer.html#track">Typical flight: radar near land, reports over the ocean</a></li><li><a href="flight_tracking_explorer.html#gap">Lost contact over the Atlantic: lat/lon vs great-circle interpolation</a></li><li><a href="flight_tracking_explorer.html#altitude">Step climb between sparse reports: spline overshoot vs PCHIP</a></li><li><a href="flight_tracking_explorer.html#noise">Noisy reports: ground speed and the grid step</a></li></ul></section>
+</div>
+<h2 class="sec">Heath Chapter 8 · Numerical Integration and Differentiation</h2>
+<div class="cards">
+<section class="panel card"><div class="num">Heath Ch 8 · integrating and differentiating data</div><h2><a href="motion_sensor_explorer.html">Motion from Sensor Data</a></h2><p>Integrate a phone&#x27;s accelerometer to get speed and position, and differentiate its GPS positions to get speed and acceleration: rectangle, trapezoid and Simpson rules, finite differences and local least squares.</p><ul><li><a href="motion_sensor_explorer.html#elevator">Elevator ride: rectangle, trapezoid and Simpson (order of accuracy)</a></li><li><a href="motion_sensor_explorer.html#bias">Train ride: a tiny accelerometer bias makes the position drift</a></li><li><a href="motion_sensor_explorer.html#gps">Speed from noisy GPS: choosing the step</a></li><li><a href="motion_sensor_explorer.html#smooth">Acceleration from GPS: second differences vs smoothing</a></li><li><a href="motion_sensor_explorer.html#compare">Integrate or differentiate? Speed from both sensors</a></li></ul></section>
+<section class="panel card"><div class="num">Heath Ch 8 · quadrature on a map</div><h2><a href="map_measure_explorer.html">Area and Length from a Map</a></h2><p>The area of a lake and the length of a shoreline or a route from points on a map (shoelace formula, splines, Richardson extrapolation), and the rain on the lake as a double integral.</p><ul><li><a href="map_measure_explorer.html#lake">Lake area from shoreline points: shoelace = trapezoid</a></li><li><a href="map_measure_explorer.html#survey">Survey errors: the area is robust, the length is not</a></li><li><a href="map_measure_explorer.html#coast">A rough shoreline: the coastline paradox</a></li><li><a href="map_measure_explorer.html#route">Length of a running route from GPS points</a></li><li><a href="map_measure_explorer.html#rain">Rain on the lake: grid, polar coordinates or Monte Carlo</a></li></ul></section>
+</div>
+<footer><div class="fl"><b>Textbooks:</b> M. T. Heath, <i>Scientific Computing: An Introductory Survey</i>, revised 2nd ed., SIAM, 2018 · J. Stewart, D. Clegg and S. Watson, <i>Calculus: Early Transcendentals</i>, 9th ed., Cengage, 2021 · S. Boyd and L. Vandenberghe, <a href="https://web.stanford.edu/~boyd/vmls/"><i>Introduction to Applied Linear Algebra: Vectors, Matrices, and Least Squares</i></a> (VMLS), Cambridge University Press, 2018.</div><div class="fl"><b>Disclaimer:</b> Original code written for CSc 302/303 (CCNY); numerics checked against NumPy and SciPy.</div></footer>
+</div>
+</body>
+</html>

@@ -89,6 +89,10 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 
 /* tabs that show another course page in full width (module.embed) */
 .module.full { grid-template-columns: minmax(0, 1fr) }
+/* overview tab (module.landing): picture left, description right */
+.module.landing { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) }
+.module.landing .desc { margin-top: 8px }
+@media (max-width: 880px) { .module.landing { grid-template-columns: minmax(0, 1fr) } }
 .panel.embed iframe { display: block; width: 100%; height: calc(100vh - 150px); min-height: 640px; border: 0; border-radius: 6px }
 
 </style>
@@ -1057,7 +1061,9 @@ const UI = (() => {
       }
       if (!state[m.id]) {
         const plots = el("div", { class: "plots" }), ctrls = el("div", { class: "ctrls" }), desc = el("div", { class: "desc" });
-        const sec = el("section", { class: "module", "data-id": m.id }, el("div", { class: "panel plots-col" }, UI.videos((cfg.videos || {})[m.id]), plots, desc), el("div", { class: "panel ctrls" }, el("h2", {}, m.title), ctrls));
+        const sec = m.landing   // an overview tab: the picture on the left, the description on the right, no controls
+          ? el("section", { class: "module landing", "data-id": m.id }, el("div", { class: "panel plots-col" }, plots), el("div", { class: "panel" }, el("h2", {}, m.heading || m.title), desc))
+          : el("section", { class: "module", "data-id": m.id }, el("div", { class: "panel plots-col" }, UI.videos((cfg.videos || {})[m.id]), plots, desc), el("div", { class: "panel ctrls" }, el("h2", {}, m.title), ctrls));
         host.append(sec);
         desc.innerHTML = (m.desc || "") + (m.tries ? "<p><b>Try this</b></p><ul>" + m.tries.map(t => `<li>${t}</li>`).join("") + "</ul>" : "") + (m.ref ? `<p class="ref">${m.ref}</p>` : "");
         const ctx = {
@@ -1090,8 +1096,8 @@ const UI = (() => {
 })();
 
 const PAGE = {"title": "Interpolation", "sub": "Heath Chapter 7 \u00b7 interactive modules", "footer": "<div class=\"fl\"><b>Textbooks:</b> M. T. Heath, <i>Scientific Computing: An Introductory Survey</i>, revised 2nd ed., SIAM, 2018 \u00b7 J. Stewart, D. Clegg and S. Watson, <i>Calculus: Early Transcendentals</i>, 9th ed., Cengage, 2021 \u00b7 S. Boyd and L. Vandenberghe, <a href=\"https://web.stanford.edu/~boyd/vmls/\"><i>Introduction to Applied Linear Algebra: Vectors, Matrices, and Least Squares</i></a> (VMLS), Cambridge University Press, 2018.</div><div class=\"fl\"><b>Disclaimer:</b> Original code written for CSc 302/303 (CCNY); numerics checked against NumPy and SciPy.</div>", "links": "<span class=\"nav\"><a href=\"index.html\">Interactive modules</a> \u00b7 <a href=\"csc302_info.html\">CSc 302 Info</a> \u00b7 <a href=\"csc303_info.html\">CSc 303 Info</a> \u00b7 <a href=\"multivariable_calculus.html\">Calc pages</a> \u00b7 <a href=\"unit_summaries.html\">Unit summaries</a></span>", "videos": {}};
-/* Chapter 7 modules not covered by the Interpolation Playground: basis functions, Chebyshev polynomials,
-   Bernstein polynomials, Taylor polynomials, Newton interpolation (incremental), error bounds, B-splines. Heath §7.1-7.4. */
+/* Chapter 7 modules not covered by the Interpolation Playground: basis functions, Chebyshev polynomials, orthogonal polynomials,
+   Bernstein polynomials (hidden for now), Taylor polynomials, Newton interpolation (incremental), error bounds, B-splines. Heath §7.1-7.4. */
 (() => {
   const fmt = N.fmt, el = UI.el;
   const COLS = ["--c1", "--c2", "--c3", "--c4", "--c5", "--c6", "--c7"];
@@ -1167,7 +1173,71 @@ const PAGE = {"title": "Interpolation", "sub": "Heath Chapter 7 \u00b7 interacti
     },
   };
 
-  /* ---------- Bernstein polynomials ---------- */
+  /* ---------- Orthogonal polynomials: inner products, Gram–Schmidt families, best approximation ---------- */
+  const legP = (k, x) => { if (k === 0) return 1; let a = 1, b = x; for (let n = 1; n < k; n++) [a, b] = [b, ((2 * n + 1) * x * b - n * a) / (n + 1)]; return b; };
+  const ORTHO = {   // family: interval [−1, 1]; inner product computed by a quadrature rule for its weight
+    leg: { name: "Legendre", sym: "P", w: "w(t) = 1", p: legP,
+      // composite Simpson on 4000 subintervals (t = 0 is a grid point, so |t| is integrated accurately)
+      ip: (() => { const M = 4000, h = 2 / M, ts = [], ws = []; for (let i = 0; i <= M; i++) { ts.push(-1 + i * h); ws.push(h / 3 * (i === 0 || i === M ? 1 : i % 2 ? 4 : 2)); } return { ts, ws }; })() },
+    cheb: { name: "Chebyshev", sym: "T", w: "w(t) = 1/√(1 − t²)", p: (k, x) => N.chebT(k, x),
+      // Gauss–Chebyshev: ∫ g(t)/√(1 − t²) dt ≈ (π/M) Σ g(cos((2i − 1)π/2M))
+      ip: (() => { const M = 3000, ts = [], ws = []; for (let i = 1; i <= M; i++) { ts.push(Math.cos((2 * i - 1) * Math.PI / (2 * M))); ws.push(Math.PI / M); } return { ts, ws }; })() },
+  };
+  const OFUNCS = [["abs(x)", "|t|"], ["exp(x)", "eᵗ"], ["1/(1 + 25*x^2)", "Runge function 1/(1 + 25t²)"], ["sin(3*x) + x", "sin 3t + t"], ["sqrt(1 - x^2)", "√(1 − t²) (half circle)"]];
+  const ortho = {
+    id: "orthogonal", title: "Orthogonal polynomials",
+    ref: "Heath §7.3.4 (orthogonal polynomials) · Gram–Schmidt as in QR, §3.5.3",
+    desc: `<p>With the inner product ⟨f, g⟩ = ∫<sub>−1</sub><sup>1</sup> f(t) g(t) w(t) dt, polynomials p₀, p₁, … (degree k for p<sub>k</sub>) are <b>orthogonal</b> if ⟨p<sub>i</sub>, p<sub>j</sub>⟩ = 0 for i ≠ j.
+      Gram–Schmidt applied to 1, t, t², … gives the <b>Legendre</b> polynomials for w = 1 and the <b>Chebyshev</b> polynomials for w = 1/√(1 − t²); both satisfy a three-term recurrence.
+      In an orthogonal basis the Gram matrix ⟨p<sub>i</sub>, p<sub>j</sub>⟩ is diagonal, so the best (weighted least-squares) approximation of degree n is
+      f ≈ Σ c<sub>k</sub> p<sub>k</sub> with c<sub>k</sub> = ⟨f, p<sub>k</sub>⟩ / ⟨p<sub>k</sub>, p<sub>k</sub>⟩: one integral per coefficient, and raising n never changes the earlier c<sub>k</sub>.</p>`,
+    tries: ["Legendre, f = |t|, n = 2: the coefficients are 1/2, 0, 5/8 and the curve is 3/16 + 15/16 t².", "Raise n one step at a time: the earlier coefficients stay the same. Odd coefficients of |t| are 0 (even function).",
+      "Compare the coefficient plots for eᵗ (fast, smooth decay) and |t| (slow decay because of the kink).", "Switch to Chebyshev: the error is spread more evenly, with more weight near ±1.",
+      "Readout: the Gram matrix of the basis is diagonal; the monomial Gram matrix on [−1, 1] has a huge condition number."],
+    init(ctx) {
+      const plot = ctx.plot("f (black) and its best approximation of degree n (blue)", { aspect: "16 / 8" }),
+        bas = ctx.plot("Basis p₀ … pₙ (newest bold)", { aspect: "16 / 6" }),
+        cp = ctx.plot("|cₖ| versus k (log scale)", { aspect: "16 / 5", logy: true });
+      const fam = UI.select({ label: "Family", options: [["leg", "Legendre Pₖ (w = 1)"], ["cheb", "Chebyshev Tₖ (w = 1/√(1 − t²))"]] }, () => ctx.redraw());
+      const fsel = UI.select({ label: "f(t)", options: OFUNCS }, () => ctx.redraw());
+      const n = UI.slider({ label: "Degree n", min: 0, max: 20, step: 1, value: 2, fmt: v => v }, () => ctx.redraw());
+      ctx.add(fam, fsel, n); const out = ctx.readout("Coefficients and orthogonality");
+      return () => {
+        const F = ORTHO[fam.value], { ts, ws } = F.ip, f = N.compile(N.parse(fsel.value), ["x"]), nv = n.value;
+        const ip = (g, h) => { let s = 0; for (let i = 0; i < ts.length; i++) s += ws[i] * g(ts[i]) * h(ts[i]); return s; };
+        const P = k => x => F.p(k, x), K = [...Array(nv + 1).keys()];
+        const nrm = K.map(k => ip(P(k), P(k))), c = K.map(k => ip(f, P(k)) / nrm[k]);
+        const approx = x => K.reduce((s, k) => s + c[k] * F.p(k, x), 0);
+        const ys = []; for (let i = 0; i <= 200; i++) ys.push(f(-1 + i / 100)); const yr = UI.range(ys, 0.25);
+        plot.view(-1.05, 1.05, yr[0], yr[1]).begin("t");
+        plot.fn(f, -1, 1, { color: "--exact", width: 2.4, n: 800 }).fn(approx, -1, 1, { color: "--c1", width: 2.2, n: 800 });
+        let e = 0, ex = 0; for (let i = 0; i <= 2000; i++) { const x = -1 + i / 1000, d = Math.abs(f(x) - approx(x)); if (d > e) { e = d; ex = x; } }
+        plot.pts([ex], [approx(ex)], { color: "--err", r: 4 }).note(`${F.name}, degree ${nv}: max error ${fmt(e, 3)} at t = ${fmt(ex, 3)}`, { bold: true }).end();
+        bas.view(-1.05, 1.05, -1.15, 1.15).begin("t");
+        K.forEach(k => bas.fn(P(k), -1, 1, { color: COLS[k % 7], width: k === nv ? 2.8 : 1.1, alpha: k === nv ? 1 : 0.55, n: 600 }));
+        bas.hline(0, { color: "--muted", width: 1 }).end();
+        const big = Math.max(...c.map(Math.abs), 1e-300), nz = K.filter(k => Math.abs(c[k]) > 1e-11 * big), ac = nz.map(k => Math.abs(c[k]));   // zero coefficients (by symmetry) are not drawn
+        cp.view(-0.5, Math.max(nv, 1) + 0.5, Math.min(...ac) / 5, Math.max(...ac) * 5).begin("k", "|cₖ|");
+        cp.line(nz, ac, { color: "--c1", width: 1.2, alpha: 0.5 }).pts(nz, ac, { color: "--c1", r: 3.5 });
+        if (nz.length < K.length) cp.note("coefficients that are 0 (by symmetry) are not drawn", { right: true });
+        cp.end();
+        // orthogonality check on the basis shown, and the monomial Gram matrix for comparison (same weight)
+        let off = 0; K.forEach(i => K.forEach(j => { if (i < j) off = Math.max(off, Math.abs(ip(P(i), P(j)))); }));
+        const m = Math.min(nv + 1, 12), G = [...Array(m).keys()].map(i => [...Array(m).keys()].map(j => ip(x => x ** i, x => x ** j)));
+        const condG = m > 1 ? N.cond(G) : 1;
+        out.innerHTML = UI.table(["k", `⟨${F.sym}ₖ, ${F.sym}ₖ⟩`, "cₖ = ⟨f, pₖ⟩/⟨pₖ, pₖ⟩"], K.map(k => [k, fmt(nrm[k], 5), fmt(Math.abs(c[k]) < 1e-12 ? 0 : c[k], 6)]), nv) +
+          `\n${F.name}, ${F.w}` +
+          `\nmax |⟨pᵢ, pⱼ⟩|, i ≠ j:  ${fmt(off, 2)}` +
+          `\n  → the Gram matrix is diagonal` +
+          `\nmonomials 1, t, …, t${UI.sup(m - 1)}, same weight:` +
+          `\n  cond(Gram matrix) = ${fmt(condG, 3)}`;
+      };
+    },
+  };
+
+  /* ---------- Bernstein polynomials ----------
+     Not shown for now (not covered in class, Nov 2026). To bring it back, add bern to the modules list at the end of this file
+     and ("bernstein", "Bernstein polynomials") to INDEX["ch07_interpolation"] in build_modules.py. */
   const FUNCS = [["sin(3*x) + x", "sin 3x + x"], ["abs(x - 0.4)", "|x − 0.4|"], ["exp(-20*(x-0.5)^2)", "Gaussian bump"], ["x^2", "x²"], ["1/(1 + 25*(2*x-1)^2)", "Runge function on [0, 1]"]];
   const bern = {
     id: "bernstein", title: "Bernstein polynomials",
@@ -1331,7 +1401,7 @@ const PAGE = {"title": "Interpolation", "sub": "Heath Chapter 7 \u00b7 interacti
     ref: "Interpolation Playground · Heath §7.3–7.4", embed: "interpolation_playground.html",
   };
 
-  UI.page(Object.assign({}, PAGE, { modules: [sumBasis, newtonInterp, cheb, taylor, errBound, bern, bspline, playgroundLink] }));
+  UI.page(Object.assign({}, PAGE, { modules: [sumBasis, newtonInterp, cheb, ortho, taylor, errBound, bspline, playgroundLink] }));   // bern hidden for now (see above)
 })();
 
 </script>

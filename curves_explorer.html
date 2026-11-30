@@ -1,0 +1,652 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Curves Through Points</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Spline+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Parametric curves through (or near) points: a drone path through waypoints and letter outlines from control points.
+   Each curve is r(u) = (x(u), y(u)), u ∈ [0, 1]. Interpolating methods (piecewise linear, polynomial, natural cubic spline, PCHIP)
+   interpolate x and y separately at parameter values u_i; approximating methods (Bézier, cubic B-spline) use the points as a control polygon.
+   Layout follows robot_arm_explorer.html: three figures in one row, controls below, "Try this" at the bottom. */
+:root {
+  --bg: #F6F8FB; --surface: #FFFFFF; --ink: #1F2433; --muted: #5B6478; --line: #D9DEE7; --focus: #0072B2;
+  --m-lin: #7C8597; --m-poly: #CC79A7; --m-spline: #0072B2; --m-pchip: #009E73; --m-bezier: #D55E00; --m-bspline: #E69F00;
+  --grid: #E8ECF2; --obs: #E9C9C5; --obs-edge: #B3261E; --pt: #1F2433; --poly-line: #9AA0AA; --sel: #0072B2;
+  --ok: #1E7F4F; --warn: #A35A00; --bad: #B3261E;
+  --display: "Spline Sans", "Segoe UI", system-ui, sans-serif;
+  --body: "Spline Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121722; --surface: #1A2130; --ink: #E6EAF2; --muted: #9AA4B8; --line: #2D3648; --focus: #56B4E9;
+  --m-lin: #9AA4B8; --m-poly: #E39BC6; --m-spline: #56B4E9; --m-pchip: #2DC79A; --m-bezier: #FF8A4C; --m-bspline: #F5B935;
+  --grid: #222A3A; --obs: #4A2A2E; --obs-edge: #FF7A70; --pt: #E6EAF2; --poly-line: #6B7488; --sel: #56B4E9;
+  --ok: #5BD69A; --warn: #F5B935; --bad: #FF7A70; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #121722; --surface: #1A2130; --ink: #E6EAF2; --muted: #9AA4B8; --line: #2D3648; --focus: #56B4E9;
+  --m-lin: #9AA4B8; --m-poly: #E39BC6; --m-spline: #56B4E9; --m-pchip: #2DC79A; --m-bezier: #FF8A4C; --m-bspline: #F5B935;
+  --grid: #222A3A; --obs: #4A2A2E; --obs-edge: #FF7A70; --pt: #E6EAF2; --poly-line: #6B7488; --sel: #56B4E9;
+  --ok: #5BD69A; --warn: #F5B935; --bad: #FF7A70; color-scheme: dark }
+
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { background: var(--bg); color: var(--ink); font: 15px/1.5 var(--body); margin: 0 }
+.wrap { max-width: 1560px; margin: 0 auto; padding-inline: 20px; padding-block: 20px 40px; display: grid; gap: 18px }
+header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 20px }
+h1 { font: 700 1.55rem/1.15 var(--display); margin: 0; letter-spacing: -0.01em; text-wrap: balance }
+.sub { color: var(--muted); margin: 0; font-size: 0.92rem }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-width: 0 }
+canvas { display: block; width: 100%; touch-action: none }
+#plane { aspect-ratio: 1 / 1; border-radius: 6px; cursor: crosshair; max-width: 100% }
+#plane.grab { cursor: grab } #plane.grabbing { cursor: grabbing }
+#comp { aspect-ratio: 1 / 1; max-width: 100% }
+#chart { aspect-ratio: 16 / 10; max-width: 100% }
+.readout table { font-size: 0.8rem } .readout th, .readout td { padding: 4px 6px } .readout td.sub { color: var(--muted); font-size: 0.75rem; padding-top: 0 }
+.hint { display: flex; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap; font-size: 0.85rem; color: var(--muted); margin-top: 8px }
+.mono, td.num, .val { font-family: var(--mono); font-variant-numeric: tabular-nums }
+.eq { font-family: var(--mono); font-size: 0.84rem; color: var(--muted); margin-top: 6px; overflow-wrap: anywhere }
+.note { font-size: 0.9rem; margin-top: 6px }
+.section-label { font-size: 0.72rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px }
+select, button, input[type=range] { font: inherit; color: inherit }
+select { width: 100%; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg) }
+.methods { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px }
+.chip { display: flex; align-items: center; gap: 8px; padding: 6px 9px; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; user-select: none; font-size: 0.9rem }
+.chip input { accent-color: var(--chip); margin: 0 }
+.chip .sw { width: 14px; height: 4px; border-radius: 2px; background: var(--chip); flex: none }
+.chip:has(input:checked) { border-color: var(--chip) }
+.row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 10px }
+.row label { font-size: 0.9rem }
+.row input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--focus) }
+.check { display: flex; align-items: center; gap: 8px; font-size: 0.9rem }
+.check input { accent-color: var(--focus); margin: 0 }
+.settings { display: grid; gap: 10px }
+fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px 10px; margin: 0; display: grid; gap: 8px; min-width: 0 }
+legend { font-size: 0.8rem; font-weight: 600; padding: 0 4px; color: var(--muted) }
+.play { display: flex; flex-wrap: wrap; gap: 8px }
+button { padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); cursor: pointer; font-weight: 600 }
+button.primary { background: var(--ink); color: var(--surface); border-color: var(--ink) }
+button.small { padding: 4px 10px; font-size: 0.85rem }
+button:focus-visible, select:focus-visible, input:focus-visible, .chip:focus-within { outline: 2px solid var(--focus); outline-offset: 2px }
+.tablewrap { overflow-x: auto }
+table { border-collapse: collapse; width: 100%; font-size: 0.86rem }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap }
+th { font-weight: 600; color: var(--muted); font-size: 0.75rem; letter-spacing: 0.04em; text-transform: uppercase }
+td.num { text-align: right }
+.name { display: flex; align-items: center; gap: 8px }
+.name .sw { width: 14px; height: 4px; border-radius: 2px; background: var(--chip) }
+.pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; border: 1px solid currentColor }
+.pill.ok { color: var(--ok) } .pill.bad { color: var(--bad) } .pill.max { color: var(--warn) }
+.try { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; font-size: 0.9rem }
+.try b { font-weight: 600 }
+.legendline { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.8rem; color: var(--muted) }
+.legendline span::before { content: ""; display: inline-block; width: 16px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; background: var(--c) }
+.legendline span.nomark::before { display: none }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 8px }
+.toolbar select { width: auto }
+.figs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; align-items: start }
+.figs > .panel { height: 100% }
+.controls { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: start; gap: 14px 18px }
+.controls .col { display: grid; gap: 14px; align-content: start; min-width: 0 }
+@media (max-width: 1180px) { .figs { grid-template-columns: repeat(2, minmax(0, 1fr)) } .controls { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
+@media (max-width: 760px) { .figs, .controls { grid-template-columns: minmax(0, 1fr) } .wrap { padding-inline: 16px } }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto } }
+</style>
+
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Curves Through Points</h1>
+      <p class="sub">A drone path through waypoints and the outline of a letter: parametric curves r(u) = (x(u), y(u)) that pass through or follow given points</p>
+    </div>
+    <p class="sub mono" id="status">ready</p>
+  </header>
+
+  <div class="figs">
+    <div class="panel">
+      <p class="section-label" id="planelabel">Curves in the plane</p>
+      <canvas id="plane" aria-label="The points and each method's curve. Drag a point or an obstacle; click to add or erase a point."></canvas>
+      <div class="hint"><span id="cursor" class="mono">x = –, y = –</span><span>drag ● points or the obstacle · click to add or erase (see Edit) · space = play/pause</span></div>
+      <div class="eq" id="formula"></div>
+      <div class="note" id="scennote"></div>
+    </div>
+    <div class="panel">
+      <div class="toolbar">
+        <select id="compmode" aria-label="What the middle figure shows">
+          <option value="xy">coordinates x(u) and y(u)</option>
+          <option value="basis">basis functions</option>
+        </select>
+        <select id="basismethod" aria-label="Method whose basis functions are shown" hidden></select>
+      </div>
+      <canvas id="comp" aria-label="The coordinate functions x(u) and y(u), or the basis functions of one method"></canvas>
+      <div class="legendline" id="complegend"></div>
+      <div class="note" id="compnote" style="color:var(--muted);font-size:0.82rem"></div>
+    </div>
+    <div class="panel">
+      <div class="toolbar">
+        <p class="section-label" style="margin:0">Along the path, vs u</p>
+        <select id="plotwhat" aria-label="Quantity to plot">
+          <option value="speed">speed ‖r′(u)‖</option>
+          <option value="acc">acceleration ‖r″(u)‖</option>
+          <option value="curv">curvature κ(u)</option>
+        </select>
+      </div>
+      <canvas id="chart" aria-label="Speed, acceleration or curvature along each curve"></canvas>
+      <div class="legendline" id="chartlegend"></div>
+      <p class="section-label" style="margin-top:14px">Readout</p>
+      <div class="tablewrap readout"><table>
+        <thead id="readhead"></thead>
+        <tbody id="readout"></tbody>
+      </table></div>
+    </div>
+  </div>
+
+  <div class="panel controls">
+    <div class="col">
+      <div>
+        <p class="section-label">Playback: fly along u</p>
+        <div class="play">
+          <button class="primary" id="playbtn">Play</button>
+          <button id="resetbtn">Reset</button>
+        </div>
+        <div class="row" style="margin-top:8px"><label for="useek">time u</label><span class="val" id="useekval"></span><input type="range" id="useek" min="0" max="1" step="0.001" value="0"></div>
+        <div class="row"><label for="dur">flight time</label><span class="val" id="durval"></span><input type="range" id="dur" min="2" max="20" step="1" value="6"></div>
+      </div>
+      <div>
+        <p class="section-label">Scenario</p>
+        <select id="scen" aria-label="Scenario"></select>
+      </div>
+    </div>
+    <div class="col">
+      <div>
+        <p class="section-label">Interpolating: the curve passes through every point</p>
+        <div class="methods" id="methods-i"></div>
+      </div>
+      <div>
+        <p class="section-label">Approximating: the points are a control polygon</p>
+        <div class="methods" id="methods-a"></div>
+      </div>
+    </div>
+    <div class="col settings">
+      <fieldset>
+        <legend>Parameter values u<sub>i</sub> at the points (interpolating methods)</legend>
+        <div class="methods" role="radiogroup" aria-label="Parametrization">
+          <label class="chip" style="--chip: var(--focus)"><input type="radio" name="param" value="uniform">uniform</label>
+          <label class="chip" style="--chip: var(--focus)"><input type="radio" name="param" value="chord" checked>chord length</label>
+          <label class="chip" style="--chip: var(--focus)"><input type="radio" name="param" value="centripetal">centripetal</label>
+        </div>
+        <div class="eq" id="parameq"></div>
+      </fieldset>
+    </div>
+    <div class="col settings">
+      <fieldset>
+        <legend>Edit</legend>
+        <div class="methods" role="radiogroup" aria-label="Click on the plane">
+          <label class="chip" style="--chip: var(--focus)"><input type="radio" name="edit" value="add" checked>click adds a point</label>
+          <label class="chip" style="--chip: var(--focus)"><input type="radio" name="edit" value="erase">click erases</label>
+        </div>
+        <div class="play"><button class="small" id="restorebtn">Restore scenario</button></div>
+      </fieldset>
+      <label class="check"><input type="checkbox" id="showpoly" checked> show the polygon through the points</label>
+      <label class="check"><input type="checkbox" id="showdrone" checked> show the drone at time u</label>
+    </div>
+  </div>
+
+  <div class="panel">
+    <p class="section-label">Try this: drone path</p>
+    <ol class="try" id="trydrone"><li><b>Corners or overshoot.</b> In “Drone through gates” the piecewise linear path has a corner at every waypoint, so its acceleration is infinite there (dashed lines in the acceleration chart). The natural cubic spline is C² with max ‖r″‖ = 157, but between P3 and P4 it bulges outward and enters the no-fly zone by 0.22. PCHIP stays closer to the polygon and clears the zone by 0.04. The price: PCHIP is only C¹, so its acceleration jumps at every waypoint (by up to 355) and its max ‖r″‖ is 292.</li>
+      <li><b>When does the drone get there?</b> In “Uneven spacing” the parameter values are uniform, so every leg takes the same time. The speed swings from 2.0 to 20.8, and the spline overshoots between P1 and P2 (max curvature 9.0). Choose <i>chord length</i>: the time on each leg is proportional to its length, the speed stays between 9.0 and 11.0, and the max curvature drops to 1.7. <i>Centripetal</i> gives the smallest max ‖r″‖, 56.</li>
+      <li><b>One polynomial through many points.</b> In “Many waypoints” all 13 waypoints have y between 0.71 and 1.69. The polynomial of degree 12 passes through every one of them but swings down to y = −9.8 between the last two, and its length is 54.9 against 7.4 for the spline. This is Runge's phenomenon in a path. Chord-length parameter values do not cure it (y still reaches −4.8).</li>
+      <li><b>Basis functions.</b> Switch the middle figure to <i>basis functions</i> and click a waypoint. A hat function is nonzero on two legs only. A Lagrange polynomial is nonzero almost everywhere and swings far outside [0, 1], which is why one waypoint can throw the whole polynomial path off. The cardinal spline is also nonzero everywhere, but it decays quickly away from its waypoint.</li></ol>
+    <p class="section-label" style="margin-top:12px">Try this: letter shapes</p>
+    <ol class="try" id="tryletter"><li><b>Control points, not points on the outline.</b> In “Letter S” the spline passes through all 9 points. The Bézier curve (one polynomial of degree 8) passes only through the first and last and misses the inner points by up to 0.96. The cubic B-spline follows the control polygon more closely and misses by up to 0.32. Fonts store letters this way because the control points are easy to move and the curve stays inside their convex hull.</li>
+      <li><b>Local control.</b> Choose <i>uniform</i> parameter values, show the <i>basis functions</i> of the B-spline and drag P4 to the right. The B-spline changes only for u between 1/6 and 5/6, where N<sub>4,3</sub> is nonzero (4 of its 6 knot intervals). The Bézier curve and the interpolating spline change everywhere, because every Bernstein polynomial and every cardinal spline is nonzero on the whole interval. Piecewise linear changes only on the two legs next to P4.</li>
+      <li><b>A corner from a repeated control point.</b> In “Digit 2” the bottom-left control point is listed three times (rings around the dot). The cubic B-spline passes through it and turns sharply into the base of the 2, although it is C²: the speed ‖r′(u)‖ drops to 0 there, so the curve can change direction. Choose <i>click erases</i> and click that point twice to leave one copy: the corner rounds off and the speed never drops below 5.0. The Bézier curve never makes the corner: it misses that point by 0.68.</li></ol>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------- scenarios
+const SCEN = {
+  gates: {
+    label: "Drone through gates", kind: "drone", on: ["lin", "spline", "pchip"],
+    P: [[0, 0], [2, 0.4], [3.2, 2], [5.2, 2.4], [5.6, 4.4], [3.6, 5], [2.2, 3.6]], obs: { c: [5.85, 3.5], r: 0.3 },
+    note: "The drone must fly through the waypoints in order and keep out of the red no-fly zone. A corner in the path means an instant change of direction: infinite acceleration.",
+  },
+  uneven: {
+    label: "Uneven spacing (drone)", kind: "drone", on: ["spline", "pchip"], param: "uniform",
+    P: [[0, 0], [4, 0.3], [4.35, 0.9], [4.2, 1.5], [0.4, 3.2]], obs: null,
+    note: "Three waypoints are close together, two are far apart. With uniform parameter values the drone must cover a long leg and a short leg in the same time.",
+  },
+  many: {
+    label: "Many waypoints: one polynomial (drone)", kind: "drone", on: ["poly", "spline"], param: "uniform",
+    P: [...Array(13)].map((_, i) => [i * 0.5, 1.2 + 0.5 * Math.sin(i * 0.9) + (i === 6 ? 0.6 : 0)]), obs: null,
+    note: "Thirteen waypoints. One polynomial of degree 12 in u passes through all of them; the spline uses one cubic per leg.",
+  },
+  letterS: {
+    label: "Letter S (control points)", kind: "letter", on: ["bezier", "bspline", "spline"],
+    P: [[3.6, 4.4], [2.4, 5.1], [0.8, 4.6], [0.7, 3.4], [2.2, 2.6], [3.5, 1.9], [3.4, 0.6], [1.9, 0], [0.4, 0.6]], obs: null,
+    note: "A font stores a letter as control points, not as points on the outline. Bézier and B-spline curves follow the control polygon without passing through the inner points.",
+  },
+  digit2: {
+    label: "Digit 2 with a corner (control points)", kind: "letter", on: ["bspline", "bezier"],
+    P: [[0.7, 3.9], [1.6, 4.9], [3.3, 4.8], [3.7, 3.6], [2.6, 2.2], [0.5, 0.2], [0.5, 0.2], [0.5, 0.2], [2.2, 0.2], [4, 0.2]], obs: null,
+    note: "The bottom-left control point is listed three times. A cubic B-spline passes through a triple control point and makes a sharp corner there: the stroke of the 2 turns into its base.",
+  },
+};
+const METHODS = [
+  { id: "lin", name: "Piecewise linear", color: "--m-lin", interp: true, cont: "C⁰" },
+  { id: "poly", name: "Polynomial", color: "--m-poly", interp: true, cont: "C<sup>∞</sup>" },
+  { id: "spline", name: "Natural cubic spline", color: "--m-spline", interp: true, cont: "C²" },
+  { id: "pchip", name: "PCHIP", color: "--m-pchip", interp: true, cont: "C¹" },
+  { id: "bezier", name: "Bézier curve", color: "--m-bezier", interp: false, cont: "C<sup>∞</sup>" },
+  { id: "bspline", name: "Cubic B-spline", color: "--m-bspline", interp: false, cont: "C²" },
+];
+const NS = 1200;   // samples per curve
+
+// ---------------------------------------------------------------- state
+const $ = id => document.getElementById(id);
+const S = { scen: "gates", P: [], obs: null, u: 0, playing: false, t0: 0, sel: null, box: null, curves: {} };
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const fmt = v => !isFinite(v) ? "∞" : (Math.abs(v) >= 1e4 || (Math.abs(v) < 1e-3 && v !== 0)) ? v.toExponential(2) : v.toPrecision(3);
+const param = () => document.querySelector('input[name="param"]:checked').value;
+
+// ---------------------------------------------------------------- parameter values u_i (normalized to [0, 1])
+function knotsU(P, kind) {
+  const n = P.length - 1, t = [0];
+  for (let i = 1; i <= n; i++) { const d = Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
+    t.push(t[i - 1] + (kind === "uniform" ? 1 : kind === "chord" ? d : Math.sqrt(d))); }
+  const T = t[n] || 1; let u = t.map(v => v / T);
+  for (let i = 1; i <= n; i++) if (u[i] - u[i - 1] < 1e-9) u[i] = u[i - 1] + 1e-9;    // repeated points: keep the u_i distinct
+  const s = u[n]; return u.map(v => v / s);
+}
+// ---------------------------------------------------------------- 1-D interpolants of data (u_i, y_i): value, first and second derivative
+function seg(u, t) { let lo = 0, hi = u.length - 2; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (u[m] <= t) lo = m; else hi = m - 1; } return lo; }
+function makeLinear(u, y) {
+  return t => { const k = seg(u, t), h = u[k + 1] - u[k], s = (y[k + 1] - y[k]) / h; return [y[k] + s * (t - u[k]), s, 0]; };
+}
+function makeSpline(u, y) {      // natural cubic spline: second derivatives M_i from a tridiagonal system, M_0 = M_n = 0
+  const n = u.length - 1, h = [...Array(n)].map((_, i) => u[i + 1] - u[i]), M = new Array(n + 1).fill(0);
+  if (n >= 2) {
+    const a = [], b = [], c = [], d = [];
+    for (let i = 1; i < n; i++) { a.push(h[i - 1]); b.push(2 * (h[i - 1] + h[i])); c.push(h[i]); d.push(6 * ((y[i + 1] - y[i]) / h[i] - (y[i] - y[i - 1]) / h[i - 1])); }
+    const m = b.length;
+    for (let i = 1; i < m; i++) { const w = a[i] / b[i - 1]; b[i] -= w * c[i - 1]; d[i] -= w * d[i - 1]; }
+    const x = new Array(m); x[m - 1] = d[m - 1] / b[m - 1]; for (let i = m - 2; i >= 0; i--) x[i] = (d[i] - c[i] * x[i + 1]) / b[i];
+    for (let i = 1; i < n; i++) M[i] = x[i - 1];
+  }
+  return t => { const k = seg(u, t), hk = h[k], A = (u[k + 1] - t) / hk, B = (t - u[k]) / hk;
+    const v = A * y[k] + B * y[k + 1] + ((A ** 3 - A) * M[k] + (B ** 3 - B) * M[k + 1]) * hk * hk / 6;
+    const d1 = (y[k + 1] - y[k]) / hk + (-(3 * A * A - 1) * M[k] + (3 * B * B - 1) * M[k + 1]) * hk / 6;
+    return [v, d1, A * M[k] + B * M[k + 1]]; };
+}
+function pchipSlopes(u, y) {     // as scipy.interpolate.PchipInterpolator (Fritsch–Butland weighted harmonic mean, shape-preserving ends)
+  const n = u.length - 1, h = [], del = [];
+  for (let k = 0; k < n; k++) { h.push(u[k + 1] - u[k]); del.push((y[k + 1] - y[k]) / h[k]); }
+  const d = new Array(n + 1).fill(0);
+  if (n === 1) { d[0] = d[1] = del[0]; return d; }
+  for (let k = 1; k < n; k++) {
+    if (del[k - 1] * del[k] <= 0) continue;
+    const w1 = 2 * h[k] + h[k - 1], w2 = h[k] + 2 * h[k - 1];
+    d[k] = (w1 + w2) / (w1 / del[k - 1] + w2 / del[k]);
+  }
+  const end = (h0, h1, m0, m1) => { let e = ((2 * h0 + h1) * m0 - h0 * m1) / (h0 + h1);
+    if (Math.sign(e) !== Math.sign(m0)) e = 0; else if (Math.sign(m0) !== Math.sign(m1) && Math.abs(e) > 3 * Math.abs(m0)) e = 3 * m0; return e; };
+  d[0] = end(h[0], h[1], del[0], del[1]); d[n] = end(h[n - 1], h[n - 2], del[n - 1], del[n - 2]);
+  return d;
+}
+function makeHermite(u, y, d) {
+  return t => { const k = seg(u, t), hk = u[k + 1] - u[k], s = (t - u[k]) / hk, s2 = s * s, s3 = s2 * s;
+    const v = (2 * s3 - 3 * s2 + 1) * y[k] + (s3 - 2 * s2 + s) * hk * d[k] + (-2 * s3 + 3 * s2) * y[k + 1] + (s3 - s2) * hk * d[k + 1];
+    const d1 = ((6 * s2 - 6 * s) * y[k] + (-6 * s2 + 6 * s) * y[k + 1]) / hk + (3 * s2 - 4 * s + 1) * d[k] + (3 * s2 - 2 * s) * d[k + 1];
+    const d2 = ((12 * s - 6) * y[k] + (-12 * s + 6) * y[k + 1]) / (hk * hk) + ((6 * s - 4) * d[k] + (6 * s - 2) * d[k + 1]) / hk;
+    return [v, d1, d2]; };
+}
+function makePoly(u, y) {        // Newton form from divided differences; p, p′, p″ by Horner's rule
+  const n = u.length - 1, c = y.slice();
+  for (let j = 1; j <= n; j++) for (let i = n; i >= j; i--) c[i] = (c[i] - c[i - 1]) / (u[i] - u[i - j]);
+  return t => { let p = c[n], p1 = 0, p2 = 0;
+    for (let i = n - 1; i >= 0; i--) { p2 = p2 * (t - u[i]) + 2 * p1; p1 = p1 * (t - u[i]) + p; p = p * (t - u[i]) + c[i]; }
+    return [p, p1, p2]; };
+}
+// ---------------------------------------------------------------- approximating curves from a control polygon
+function bernstein(n, i, t) { let c = 1; for (let k = 0; k < i; k++) c = c * (n - k) / (k + 1); return c * t ** i * (1 - t) ** (n - i); }
+function makeBezier(P) {         // r(u) = Σ B_{i,n}(u) P_i; derivatives from the differences of the control points (hodograph)
+  const n = P.length - 1;
+  const casteljau = (Q, t) => { const q = Q.map(p => p.slice()); for (let r = 1; r < q.length; r++) for (let i = 0; i < q.length - r; i++) for (let j = 0; j < 2; j++) q[i][j] = (1 - t) * q[i][j] + t * q[i + 1][j]; return q[0]; };
+  const D1 = P.slice(1).map((p, i) => [n * (p[0] - P[i][0]), n * (p[1] - P[i][1])]);
+  const D2 = D1.slice(1).map((p, i) => [(n - 1) * (p[0] - D1[i][0]), (n - 1) * (p[1] - D1[i][1])]);
+  return t => [casteljau(P, t), n >= 1 ? casteljau(D1, t) : [0, 0], n >= 2 ? casteljau(D2, t) : [0, 0]];
+}
+function bsplineKnots(n, p) {    // clamped uniform knot vector for control points P_0 … P_n, degree p
+  const K = []; for (let i = 0; i <= p; i++) K.push(0);
+  const inner = n - p; for (let i = 1; i <= inner; i++) K.push(i / (inner + 1));
+  for (let i = 0; i <= p; i++) K.push(1); return K;
+}
+function bbasis(K, i, p, t, der = 0) {   // Cox–de Boor recursion for N_{i,p}(t) and its derivatives
+  if (der > 0) {
+    if (p === 0) return 0;
+    const a = K[i + p] - K[i], b = K[i + p + 1] - K[i + 1];
+    return (a > 0 ? p / a * bbasis(K, i, p - 1, t, der - 1) : 0) - (b > 0 ? p / b * bbasis(K, i + 1, p - 1, t, der - 1) : 0);
+  }
+  if (p === 0) { const last = K[K.length - 1]; return (K[i] <= t && (t < K[i + 1] || (t === last && K[i + 1] === last && K[i] < last))) ? 1 : 0; }
+  const a = K[i + p] - K[i], b = K[i + p + 1] - K[i + 1];
+  return (a > 0 ? (t - K[i]) / a * bbasis(K, i, p - 1, t) : 0) + (b > 0 ? (K[i + p + 1] - t) / b * bbasis(K, i + 1, p - 1, t) : 0);
+}
+function makeBspline(P) {
+  const n = P.length - 1, p = Math.min(3, n), K = bsplineKnots(n, p);
+  return t => { const r = [[0, 0], [0, 0], [0, 0]];
+    for (let i = 0; i <= n; i++) for (let d = 0; d < 3; d++) { const N = bbasis(K, i, p, t, d); if (N) { r[d][0] += N * P[i][0]; r[d][1] += N * P[i][1]; } }
+    return r; };
+}
+// ---------------------------------------------------------------- one curve per method: r(u), r′(u), r″(u) and sampled quantities
+function build(id, P) {
+  let f;
+  if (METHODS.find(m => m.id === id).interp) {
+    const u = knotsU(P, param()), X = P.map(p => p[0]), Y = P.map(p => p[1]);
+    const mk = { lin: makeLinear, spline: makeSpline, poly: makePoly, pchip: (u, y) => makeHermite(u, y, pchipSlopes(u, y)) }[id];
+    const fx = mk(u, X), fy = mk(u, Y);
+    f = t => { const a = fx(t), b = fy(t); return [[a[0], b[0]], [a[1], b[1]], [a[2], b[2]]]; };
+    f.u = u;
+  } else f = id === "bezier" ? makeBezier(P) : makeBspline(P);
+  const pts = [], sp = [], ac = [], ku = [];
+  for (let k = 0; k <= NS; k++) {
+    const t = k / NS, [r, d1, d2] = f(t), s = Math.hypot(...d1);
+    pts.push(r); sp.push(s); ac.push(Math.hypot(...d2)); ku.push(s > 1e-12 ? Math.abs(d1[0] * d2[1] - d1[1] * d2[0]) / s ** 3 : Infinity);
+  }
+  let len = 0; for (let k = 1; k <= NS; k++) len += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
+  const out = { f, pts, sp, ac, ku, len };
+  if (id === "lin") { out.acmax = P.length > 2 ? Infinity : 0; out.kumax = P.length > 2 ? Infinity : 0; }
+  else { out.acmax = Math.max(...ac); out.kumax = Math.max(...ku.filter(isFinite)); }
+  if (S.obs) { const o = S.obs; out.clear = Math.min(...pts.map(q => Math.hypot(q[0] - o.c[0], q[1] - o.c[1]))) - o.r; }
+  // how far the curve stays from the given points (0 for interpolating methods)
+  out.miss = f.u ? Math.max(...P.map((q, i) => { const r = f(f.u[i])[0]; return Math.hypot(r[0] - q[0], r[1] - q[1]); }))
+    : Math.max(...P.map(q => Math.min(...pts.map(r => Math.hypot(r[0] - q[0], r[1] - q[1])))));
+  out.loops = selfIntersects(pts);
+  return out;
+}
+function selfIntersects(pts) {   // does the sampled curve cross itself? (coarse test on every 4th sample)
+  const Q = pts.filter((_, i) => i % 4 === 0), n = Q.length;
+  const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  for (let i = 0; i < n - 1; i++) for (let j = i + 2; j < n - 1; j++) {
+    const a = Q[i], b = Q[i + 1], c = Q[j], d = Q[j + 1];
+    if (Math.hypot(b[0] - c[0], b[1] - c[1]) < 1e-9) continue;
+    if (cross(a, b, c) * cross(a, b, d) < 0 && cross(c, d, a) * cross(c, d, b) < 0) return true;
+  }
+  return false;
+}
+function selected() { return METHODS.filter(m => $("m_" + m.id).checked); }
+function rebuild() { S.curves = {}; if (S.P.length >= 2) for (const m of selected()) S.curves[m.id] = build(m.id, S.P); drawAll(); }
+
+// ---------------------------------------------------------------- scenario and controls
+function loadScenario(key) {
+  const sc = SCEN[key]; S.scen = key; S.P = sc.P.map(p => p.slice()); S.obs = sc.obs ? { c: sc.obs.c.slice(), r: sc.obs.r } : null;
+  for (const m of METHODS) $("m_" + m.id).checked = sc.on.includes(m.id);
+  document.querySelector(`input[name="param"][value="${sc.param || "chord"}"]`).checked = true;
+  $("showdrone").checked = sc.kind === "drone";
+  const xs = S.P.map(p => p[0]).concat(S.obs ? [S.obs.c[0] - S.obs.r, S.obs.c[0] + S.obs.r] : []), ys = S.P.map(p => p[1]).concat(S.obs ? [S.obs.c[1] - S.obs.r, S.obs.c[1] + S.obs.r] : []);
+  const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2, half = 0.62 * Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) + 0.3;
+  S.box = { c: [cx, cy], half };
+  $("basismethod").value = sc.on[0];
+  S.u = 0; syncLabels(); rebuild();
+}
+function buildControls() {
+  for (const [k, v] of Object.entries(SCEN)) { const o = document.createElement("option"); o.value = k; o.textContent = v.label; $("scen").append(o); }
+  for (const m of METHODS) {
+    const l = document.createElement("label"); l.className = "chip"; l.style.setProperty("--chip", `var(${m.color})`);
+    l.innerHTML = `<input type="checkbox" id="m_${m.id}"><span class="sw"></span>${m.name}`;
+    $(m.interp ? "methods-i" : "methods-a").append(l);
+    l.querySelector("input").addEventListener("change", rebuild);
+    const o = document.createElement("option"); o.value = m.id; o.textContent = m.name; $("basismethod").append(o);
+  }
+  $("scen").addEventListener("change", () => { pause(); loadScenario($("scen").value); });
+  for (const r of document.querySelectorAll('input[name="param"]')) r.addEventListener("change", () => { syncLabels(); rebuild(); });
+  $("compmode").addEventListener("change", () => { $("basismethod").hidden = $("compmode").value !== "basis"; drawComp(); });
+  $("basismethod").addEventListener("change", drawComp);
+  $("plotwhat").addEventListener("change", drawChart);
+  for (const id of ["showpoly", "showdrone"]) $(id).addEventListener("change", drawPlane);
+  $("useek").addEventListener("input", () => { pause(); S.u = +$("useek").value; drawMoving(); });
+  $("dur").addEventListener("input", syncLabels);
+  $("playbtn").addEventListener("click", () => S.playing ? pause() : play());
+  $("resetbtn").addEventListener("click", () => { pause(); S.u = 0; drawMoving(); });
+  $("restorebtn").addEventListener("click", () => { pause(); loadScenario(S.scen); });
+  document.addEventListener("keydown", e => {
+    if (e.target.matches("input, select, button")) return;
+    if (e.code === "Space") { e.preventDefault(); S.playing ? pause() : play(); }
+  });
+  planePointer();
+}
+function syncLabels() {
+  $("useekval").textContent = S.u.toFixed(3); $("useek").value = S.u;
+  $("durval").textContent = `${$("dur").value} s`;
+  const pr = param();
+  $("parameq").innerHTML = { uniform: "u<sub>i</sub> − u<sub>i−1</sub> = 1/n: every leg takes the same time",
+    chord: "u<sub>i</sub> − u<sub>i−1</sub> ∝ ‖P<sub>i</sub> − P<sub>i−1</sub>‖: time proportional to the leg's length",
+    centripetal: "u<sub>i</sub> − u<sub>i−1</sub> ∝ ‖P<sub>i</sub> − P<sub>i−1</sub>‖<sup>1/2</sup>: between the two" }[pr];
+  const sc = SCEN[S.scen];
+  $("formula").innerHTML = `interpolating: x(u<sub>i</sub>) = x<sub>i</sub>, y(u<sub>i</sub>) = y<sub>i</sub> · Bézier: r(u) = Σ B<sub>i,n</sub>(u) P<sub>i</sub>, B<sub>i,n</sub>(u) = C(n, i) u<sup>i</sup>(1 − u)<sup>n−i</sup> · B-spline: r(u) = Σ N<sub>i,3</sub>(u) P<sub>i</sub> · n + 1 = ${S.P.length} points`;
+  $("scennote").textContent = sc.note;
+}
+// ---------------------------------------------------------------- pointer: drag points or the obstacle, click to add or erase
+function toWorld(e) { const r = $("plane").getBoundingClientRect(), B = S.box;
+  return [B.c[0] - B.half + (e.clientX - r.left) / r.width * 2 * B.half, B.c[1] + B.half - (e.clientY - r.top) / r.height * 2 * B.half]; }
+function hit(w) {
+  const r = $("plane").getBoundingClientRect(), tol = 12 * 2 * S.box.half / r.width;
+  for (let i = S.P.length - 1; i >= 0; i--) if (Math.hypot(w[0] - S.P[i][0], w[1] - S.P[i][1]) < tol) return { kind: "pt", i };
+  if (S.obs && Math.hypot(w[0] - S.obs.c[0], w[1] - S.obs.c[1]) < S.obs.r) return { kind: "obs" };
+  return null;
+}
+function planePointer() {
+  const c = $("plane"); let drag = null, moved = false;
+  c.addEventListener("pointerdown", e => { const w = toWorld(e); drag = hit(w); moved = false;
+    if (drag) { c.setPointerCapture(e.pointerId); c.classList.add("grabbing"); if (drag.kind === "pt") { S.sel = drag.i; drawComp(); } drag.w = w; } });
+  c.addEventListener("pointermove", e => {
+    const w = toWorld(e); $("cursor").textContent = `x = ${w[0].toFixed(2)}, y = ${w[1].toFixed(2)}`;
+    if (!drag) { c.classList.toggle("grab", !!hit(w)); return; }
+    moved = true;
+    if (drag.kind === "pt") {      // move every copy of a repeated point together
+      const old = S.P[drag.i].slice(); S.P.forEach((p, j) => { if (j === drag.i || (Math.abs(p[0] - old[0]) < 1e-12 && Math.abs(p[1] - old[1]) < 1e-12)) { p[0] = w[0]; p[1] = w[1]; } });
+    } else { S.obs.c = [S.obs.c[0] + w[0] - drag.w[0], S.obs.c[1] + w[1] - drag.w[1]]; drag.w = w; }
+    rebuild();
+  });
+  const end = e => {
+    if (!drag && e.type === "pointerup") {       // a click on empty space edits the points
+      const w = toWorld(e), mode = document.querySelector('input[name="edit"]:checked').value;
+      if (mode === "add") insertPoint(w);
+    } else if (drag && !moved && e.type === "pointerup" && drag.kind === "pt" && document.querySelector('input[name="edit"]:checked').value === "erase") {
+      if (S.P.length > 2) { S.P.splice(drag.i, 1); S.sel = null; }
+    }
+    drag = null; c.classList.remove("grabbing"); rebuild();
+  };
+  c.addEventListener("pointerup", end); c.addEventListener("pointercancel", end);
+}
+function insertPoint(w) {   // insert into the nearest leg of the polygon (or at an end)
+  let best = S.P.length, bd = Infinity;
+  for (let i = 0; i + 1 < S.P.length; i++) {
+    const a = S.P[i], b = S.P[i + 1], vx = b[0] - a[0], vy = b[1] - a[1], L = vx * vx + vy * vy || 1;
+    const t = Math.max(0, Math.min(1, ((w[0] - a[0]) * vx + (w[1] - a[1]) * vy) / L)), d = Math.hypot(a[0] + t * vx - w[0], a[1] + t * vy - w[1]);
+    if (d < bd) { bd = d; best = t === 0 && i === 0 ? 0 : t === 1 && i === S.P.length - 2 ? S.P.length : i + 1; }
+  }
+  S.P.splice(best, 0, w); S.sel = best;
+}
+// ---------------------------------------------------------------- playback
+function play() { if (S.u >= 1) S.u = 0; S.playing = true; $("playbtn").textContent = "Pause"; S.t0 = performance.now() - S.u * 1000 * +$("dur").value; requestAnimationFrame(frame); }
+function pause() { S.playing = false; $("playbtn").textContent = "Play"; }
+function frame() {
+  if (!S.playing) return;
+  S.u = Math.min(1, (performance.now() - S.t0) / (1000 * +$("dur").value));
+  drawMoving(); if (S.u >= 1) pause(); else requestAnimationFrame(frame);
+}
+function drawMoving() { $("useekval").textContent = S.u.toFixed(3); $("useek").value = S.u; drawPlane(); drawComp(); drawChart(); }
+// ---------------------------------------------------------------- drawing helpers
+function fitCanvas(c) { const r = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } return dpr; }
+// ---------------------------------------------------------------- drawing: the plane
+function drawPlane() {
+  const c = $("plane"), dpr = fitCanvas(c), ctx = c.getContext("2d"), W = c.width, B = S.box;
+  const px = p => [(p[0] - B.c[0] + B.half) / (2 * B.half) * W, (B.c[1] + B.half - p[1]) / (2 * B.half) * W], sc = W / (2 * B.half);
+  ctx.clearRect(0, 0, W, W);
+  ctx.strokeStyle = css("--grid"); ctx.lineWidth = 1 * dpr;
+  for (let g = Math.ceil(B.c[0] - B.half); g <= B.c[0] + B.half; g++) { const a = px([g, 0])[0]; ctx.beginPath(); ctx.moveTo(a, 0); ctx.lineTo(a, W); ctx.stroke(); }
+  for (let g = Math.ceil(B.c[1] - B.half); g <= B.c[1] + B.half; g++) { const a = px([0, g])[1]; ctx.beginPath(); ctx.moveTo(0, a); ctx.lineTo(W, a); ctx.stroke(); }
+  if (S.obs) { const o = px(S.obs.c); ctx.fillStyle = css("--obs"); ctx.strokeStyle = css("--obs-edge"); ctx.lineWidth = 1.5 * dpr;
+    ctx.beginPath(); ctx.arc(o[0], o[1], S.obs.r * sc, 0, 2 * Math.PI); ctx.fill(); ctx.stroke(); }
+  if ($("showpoly").checked) { ctx.strokeStyle = css("--poly-line"); ctx.lineWidth = 1.2 * dpr; ctx.setLineDash([5 * dpr, 4 * dpr]);
+    ctx.beginPath(); S.P.forEach((p, i) => { const q = px(p); i ? ctx.lineTo(...q) : ctx.moveTo(...q); }); ctx.stroke(); ctx.setLineDash([]); }
+  const letter = SCEN[S.scen].kind === "letter";
+  for (const m of selected()) {
+    const C = S.curves[m.id]; if (!C) continue;
+    ctx.strokeStyle = css(m.color); ctx.lineWidth = (letter ? 4 : 2.6) * dpr; ctx.lineJoin = "round"; ctx.lineCap = "round";
+    ctx.beginPath(); C.pts.forEach((p, i) => { const q = px(p); i ? ctx.lineTo(...q) : ctx.moveTo(...q); }); ctx.stroke();
+  }
+  // points (a repeated point gets a ring per copy)
+  const seen = new Map();
+  S.P.forEach((p, i) => {
+    const key = p[0].toFixed(9) + "," + p[1].toFixed(9), n = (seen.get(key) || 0) + 1; seen.set(key, n);
+    const q = px(p);
+    if (n > 1) { ctx.strokeStyle = css("--pt"); ctx.lineWidth = 1.4 * dpr; ctx.beginPath(); ctx.arc(q[0], q[1], (5 + 4 * (n - 1)) * dpr, 0, 2 * Math.PI); ctx.stroke(); return; }
+    ctx.fillStyle = i === S.sel ? css("--sel") : css("--pt"); ctx.beginPath(); ctx.arc(q[0], q[1], 5 * dpr, 0, 2 * Math.PI); ctx.fill();
+    ctx.strokeStyle = css("--surface"); ctx.lineWidth = 1.5 * dpr; ctx.stroke();
+    ctx.font = `${10 * dpr}px ${css("--mono")}`; ctx.fillStyle = css("--muted"); ctx.fillText(`P${i}`, q[0] + 7 * dpr, q[1] - 7 * dpr);
+  });
+  // the drone at time u, with its velocity direction
+  if ($("showdrone").checked) for (const m of selected()) {
+    const C = S.curves[m.id]; if (!C) continue;
+    const [r, d1] = C.f(Math.min(S.u, 1)), q = px(r), a = Math.atan2(-d1[1], d1[0]);
+    ctx.save(); ctx.translate(q[0], q[1]); ctx.rotate(a); ctx.fillStyle = css(m.color); ctx.strokeStyle = css("--surface"); ctx.lineWidth = 1.5 * dpr;
+    ctx.beginPath(); ctx.moveTo(11 * dpr, 0); ctx.lineTo(-7 * dpr, 7 * dpr); ctx.lineTo(-3 * dpr, 0); ctx.lineTo(-7 * dpr, -7 * dpr); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
+  }
+}
+// ---------------------------------------------------------------- drawing: coordinates x(u), y(u) or basis functions
+function plotFrame(ctx, x0, y0, w, h, lo, hi, label, dpr) {
+  ctx.strokeStyle = css("--line"); ctx.lineWidth = 1 * dpr; ctx.strokeRect(x0, y0, w, h);
+  ctx.font = `${10.5 * dpr}px ${css("--mono")}`; ctx.fillStyle = css("--muted");
+  ctx.fillText(label, x0 + 6 * dpr, y0 + 14 * dpr);
+  ctx.fillText(fmt(hi), x0 - 40 * dpr, y0 + 10 * dpr); ctx.fillText(fmt(lo), x0 - 40 * dpr, y0 + h);
+  return { X: u => x0 + u * w, Y: v => y0 + (hi - v) / (hi - lo || 1) * h };
+}
+function drawComp() {
+  const c = $("comp"), dpr = fitCanvas(c), ctx = c.getContext("2d"), W = c.width, H = c.height;
+  ctx.clearRect(0, 0, W, H);
+  const padL = 44 * dpr, padR = 8 * dpr, padB = 22 * dpr, gap = 14 * dpr;
+  ctx.font = `${10.5 * dpr}px ${css("--mono")}`;
+  const ms = selected().filter(m => S.curves[m.id]);
+  if ($("compmode").value === "xy") {
+    $("basismethod").hidden = true;
+    const h = (H - padB - gap - 4 * dpr) / 2;
+    for (let j = 0; j < 2; j++) {
+      let lo = Math.min(...S.P.map(p => p[j])), hi = Math.max(...S.P.map(p => p[j]));
+      for (const m of ms) { const v = S.curves[m.id].pts.map(p => p[j]); lo = Math.min(lo, ...v); hi = Math.max(hi, ...v); }
+      const span = hi - lo || 1; lo -= 0.06 * span; hi += 0.06 * span;
+      const F = plotFrame(ctx, padL, 4 * dpr + j * (h + gap), W - padL - padR, h, lo, hi, j ? "y(u)" : "x(u)", dpr);
+      ctx.save(); ctx.beginPath(); ctx.rect(padL, 4 * dpr + j * (h + gap), W - padL - padR, h); ctx.clip();
+      for (const m of ms) { const C = S.curves[m.id]; ctx.strokeStyle = css(m.color); ctx.lineWidth = 2 * dpr; ctx.beginPath();
+        C.pts.forEach((p, k) => { const X = F.X(k / NS), Y = F.Y(p[j]); k ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); }); ctx.stroke(); }
+      // data: interpolation nodes (u_i, x_i) for the interpolating methods; control points at their Greville abscissae for the others
+      const ui = knotsU(S.P, param()), anyI = ms.some(m => m.interp);
+      if (anyI) { ctx.fillStyle = css("--pt"); S.P.forEach((p, i) => { ctx.beginPath(); ctx.arc(F.X(ui[i]), F.Y(p[j]), 3.6 * dpr, 0, 7); ctx.fill(); }); }
+      for (const m of ms.filter(m => !m.interp)) {
+        const g = greville(m.id); ctx.strokeStyle = css(m.color); ctx.lineWidth = 1.5 * dpr;
+        S.P.forEach((p, i) => { ctx.beginPath(); ctx.arc(F.X(g[i]), F.Y(p[j]), 3.6 * dpr, 0, 7); ctx.stroke(); });
+      }
+      ctx.strokeStyle = css("--ink"); ctx.globalAlpha = 0.45; ctx.beginPath(); ctx.moveTo(F.X(S.u), 4 * dpr + j * (h + gap)); ctx.lineTo(F.X(S.u), 4 * dpr + j * (h + gap) + h); ctx.stroke(); ctx.globalAlpha = 1;
+      ctx.restore();
+    }
+    ctx.fillStyle = css("--muted"); ctx.fillText("u = 0", padL, H - 6 * dpr); ctx.fillText("u = 1", W - padR - 34 * dpr, H - 6 * dpr);
+    $("complegend").innerHTML = ms.map(m => `<span style="--c: var(${m.color})">${m.name}</span>`).join("") + `<span class="nomark">● (u<sub>i</sub>, data) · ○ control points at their Greville abscissae</span>`;
+    $("compnote").textContent = "Each interpolating method fits x and y separately as functions of u, through the dots (u_i, x_i) and (u_i, y_i). The parameter values u_i come from the parametrization.";
+    return;
+  }
+  // basis functions φ_i(u) of one method: r(u) = Σ φ_i(u) P_i
+  $("basismethod").hidden = false;
+  const id = $("basismethod").value, m = METHODS.find(q => q.id === id), n = S.P.length - 1;
+  const F = plotFrame(ctx, padL, 4 * dpr, W - padL - padR, H - padB - 8 * dpr, -0.35, 1.15, `basis functions of ${m.name}`, dpr);
+  ctx.strokeStyle = css("--line"); ctx.beginPath(); ctx.moveTo(F.X(0), F.Y(0)); ctx.lineTo(F.X(1), F.Y(0)); ctx.stroke();
+  if (id === "pchip") {
+    ctx.fillStyle = css("--muted"); ctx.fillText("PCHIP is not linear in the data:", padL + 10 * dpr, H / 2 - 8 * dpr); ctx.fillText("its slopes depend on the data, so it has no fixed basis.", padL + 10 * dpr, H / 2 + 10 * dpr);
+    $("complegend").innerHTML = ""; $("compnote").textContent = ""; return;
+  }
+  const phi = basisFns(id), N = 300;
+  ctx.save(); ctx.beginPath(); ctx.rect(padL, 4 * dpr, W - padL - padR, H - padB - 8 * dpr); ctx.clip();
+  for (let i = 0; i <= n; i++) {
+    const bold = i === S.sel; ctx.strokeStyle = css(bold ? "--sel" : m.color); ctx.globalAlpha = bold ? 1 : 0.55; ctx.lineWidth = (bold ? 3 : 1.6) * dpr;
+    ctx.beginPath(); for (let k = 0; k <= N; k++) { const u = k / N, v = phi(i, u); k ? ctx.lineTo(F.X(u), F.Y(v)) : ctx.moveTo(F.X(u), F.Y(v)); } ctx.stroke();
+  }
+  ctx.globalAlpha = 1; ctx.restore();
+  ctx.fillStyle = css("--muted"); ctx.fillText("u = 0", padL, H - 6 * dpr); ctx.fillText("u = 1", W - padR - 34 * dpr, H - 6 * dpr);
+  $("complegend").innerHTML = `<span class="nomark">r(u) = Σ φ<sub>i</sub>(u) P<sub>i</sub> · click a point to highlight its φ<sub>i</sub>${S.sel !== null ? ` (now P${S.sel})` : ""}</span>`;
+  $("compnote").textContent = { lin: "Hat functions: each point moves only its two neighbouring legs.",
+    poly: "Lagrange basis polynomials: every point moves the whole curve, and the φ_i swing far outside [0, 1] near the ends.",
+    spline: "Cardinal natural splines (the spline through 1 at u_i and 0 at the other u_j): every point moves the whole curve, but the influence decays fast.",
+    bezier: "Bernstein polynomials B_{i,n}(u): all positive and summing to 1, so the curve stays in the convex hull of the points; every point moves the whole curve.",
+    bspline: "Cubic B-splines N_{i,3}(u): positive, summing to 1, and each is nonzero on at most 4 knot intervals, so a point moves only a nearby piece of the curve." }[id];
+}
+function greville(id) {
+  const n = S.P.length - 1;
+  if (id === "bezier") return S.P.map((_, i) => n ? i / n : 0);
+  const p = Math.min(3, n), K = bsplineKnots(n, p); return S.P.map((_, i) => { let s = 0; for (let k = 1; k <= p; k++) s += K[i + k]; return s / p; });
+}
+function basisFns(id) {
+  const n = S.P.length - 1;
+  if (id === "bezier") return (i, u) => bernstein(n, i, u);
+  if (id === "bspline") { const p = Math.min(3, n), K = bsplineKnots(n, p); return (i, u) => bbasis(K, i, p, u); }
+  const ui = knotsU(S.P, param()), mk = { lin: makeLinear, spline: makeSpline, poly: makePoly }[id], cache = [];
+  return (i, u) => { if (!cache[i]) cache[i] = mk(ui, ui.map((_, j) => +(j === i))); return cache[i](u)[0]; };
+}
+// ---------------------------------------------------------------- drawing: speed, acceleration or curvature vs u
+function drawChart() {
+  const c = $("chart"), dpr = fitCanvas(c), ctx = c.getContext("2d"), W = c.width, H = c.height;
+  ctx.clearRect(0, 0, W, H);
+  const what = $("plotwhat").value, ms = selected().filter(m => S.curves[m.id]), key = { speed: "sp", acc: "ac", curv: "ku" }[what];
+  const padL = 48 * dpr, padB = 22 * dpr, padT = 8 * dpr, padR = 10 * dpr;
+  // scale: the largest 98th percentile over the curves (so a single spike does not flatten the rest)
+  let hi = 0;
+  for (const m of ms) { const v = S.curves[m.id][key].filter(isFinite).slice().sort((a, b) => a - b); if (v.length) hi = Math.max(hi, v[Math.floor(0.98 * (v.length - 1))] * 1.15); }
+  hi = hi || 1;
+  const X = u => padL + u * (W - padL - padR), Y = v => padT + (1 - v / hi) * (H - padT - padB);
+  ctx.font = `${11 * dpr}px ${css("--mono")}`; ctx.fillStyle = css("--muted"); ctx.strokeStyle = css("--line"); ctx.lineWidth = 1 * dpr;
+  for (let k = 0; k <= 4; k++) { const v = hi * k / 4; ctx.beginPath(); ctx.moveTo(padL, Y(v)); ctx.lineTo(W - padR, Y(v)); ctx.stroke(); ctx.fillText(fmt(v), 2 * dpr, Y(v) + 4 * dpr); }
+  ctx.textAlign = "center"; for (let k = 0; k <= 4; k++) ctx.fillText(String(k / 4), X(k / 4), H - 6 * dpr); ctx.textAlign = "left";
+  ctx.save(); ctx.beginPath(); ctx.rect(padL, padT, W - padL - padR, H - padT - padB); ctx.clip();
+  for (const m of ms) {
+    const C = S.curves[m.id], v = C[key]; ctx.strokeStyle = css(m.color); ctx.lineWidth = 2.2 * dpr; ctx.beginPath();
+    v.forEach((y, k) => { const yy = isFinite(y) ? Math.min(y, 10 * hi) : 10 * hi; k ? ctx.lineTo(X(k / NS), Y(yy)) : ctx.moveTo(X(k / NS), Y(yy)); }); ctx.stroke();
+    if (m.id === "lin" && what !== "speed" && C.f.u) {       // corners: δ-spikes of the acceleration and curvature
+      ctx.setLineDash([3 * dpr, 3 * dpr]); for (const u of C.f.u.slice(1, -1)) { ctx.beginPath(); ctx.moveTo(X(u), Y(0)); ctx.lineTo(X(u), padT); ctx.stroke(); } ctx.setLineDash([]);
+    }
+  }
+  ctx.restore();
+  ctx.strokeStyle = css("--ink"); ctx.globalAlpha = 0.5; ctx.beginPath(); ctx.moveTo(X(S.u), padT); ctx.lineTo(X(S.u), H - padB); ctx.stroke(); ctx.globalAlpha = 1;
+  $("chartlegend").innerHTML = ms.map(m => `<span style="--c: var(${m.color})">${m.name}</span>`).join("") +
+    (ms.some(m => m.id === "lin") && what !== "speed" ? `<span class="nomark">dashed: ∞ at the corners of the piecewise linear path</span>` : "");
+}
+// ---------------------------------------------------------------- readout
+function drawTable() {
+  const obs = !!S.obs;
+  $("readhead").innerHTML = `<tr><th>method</th><th>through the points</th><th>length</th><th>max ‖r″‖</th>${obs ? "<th>clearance</th>" : ""}</tr>`;
+  $("readout").innerHTML = selected().filter(m => S.curves[m.id]).map(m => {
+    const C = S.curves[m.id], through = C.miss < 1e-6;
+    const thr = through ? `<span class="pill ok">yes</span>` : `<span class="pill max">misses by ${fmt(C.miss)}</span>`;
+    const cl = obs ? `<td class="num"><span class="pill ${C.clear >= 0 ? "ok" : "bad"}">${C.clear >= 0 ? fmt(C.clear) : "hits " + fmt(-C.clear)}</span></td>` : "";
+    return `<tr><td><span class="name" style="--chip: var(${m.color})"><span class="sw"></span>${m.name}</span></td><td>${thr}</td>
+      <td class="num">${fmt(C.len)}</td><td class="num">${fmt(C.acmax)}</td>${cl}</tr>
+      <tr><td class="sub" colspan="${obs ? 5 : 4}">${m.cont} · max curvature ${fmt(C.kumax)}${C.loops ? " · <b>the curve crosses itself</b>" : ""}</td></tr>`;
+  }).join("") || `<tr><td colspan="5">Select at least one method.</td></tr>`;
+  const sc = SCEN[S.scen];
+  $("status").textContent = `${sc.label} · ${S.P.length} points${selected().some(m => m.interp) ? " · u_i: " + param() : ""}`;
+}
+function drawAll() { syncLabels(); drawPlane(); drawComp(); drawChart(); drawTable(); }
+
+// ---------------------------------------------------------------- boot
+buildControls();
+const hash = location.hash.replace("#", "");
+S.scen = SCEN[hash] ? hash : "gates";
+$("scen").value = S.scen; loadScenario(S.scen);
+window.addEventListener("resize", () => drawAll());
+try { window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawAll); } catch (e) {}
+new MutationObserver(drawAll).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+</script>
+</html>

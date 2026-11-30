@@ -1,0 +1,749 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Logistic Regression Training</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Spline+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Training a logistic regression classifier as optimization: minimize the mean cross-entropy loss
+   L(w) = −(1/m) Σ [y_i log p_i + (1 − y_i) log(1 − p_i)] = (1/m) Σ [log(1 + e^{z_i}) − y_i z_i] + (λ/2)(w₁² + w₂²), z_i = b + w₁ x_i1 + w₂ x_i2, over w = (b, w₁, w₂).
+   Layout follows robot_arm_explorer.html: three figures in one row (data plane, loss landscape, convergence + readout),
+   controls below, "Try this" at the bottom. Stacks to one column on phones. */
+:root {
+  --bg: #F6F8FB; --surface: #FFFFFF; --ink: #1F2433; --muted: #5B6478; --line: #D9DEE7; --focus: #0072B2;
+  --map-lo: #0B3D6B; --map-hi: #F3F7FC; --contour: #2C6FA8; --minimum: #000000; --start: #1F2433;
+  --m-gd: #D55E00; --m-newton: #E69F00; --m-bfgs: #009E73; --m-cg: #0072B2; --m-sgd: #CC79A7;
+  --grid: #E8ECF2; --c1: #1F2433; --c0: #1F2433; --p1: #C9DDF0; --p0: #FFFFFF; --ghost: #7C8597;
+  --ok: #1E7F4F; --warn: #A35A00; --bad: #B3261E;
+  --display: "Spline Sans", "Segoe UI", system-ui, sans-serif;
+  --body: "Spline Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121722; --surface: #1A2130; --ink: #E6EAF2; --muted: #9AA4B8; --line: #2D3648; --focus: #56B4E9;
+  --map-lo: #071A2E; --map-hi: #3D5B80; --contour: #9CC8EE; --minimum: #FFFFFF; --start: #E6EAF2;
+  --m-gd: #FF8A4C; --m-newton: #F5B935; --m-bfgs: #2DC79A; --m-cg: #56B4E9; --m-sgd: #E39BC6;
+  --grid: #222A3A; --c1: #E6EAF2; --c0: #E6EAF2; --p1: #284566; --p0: #1A2130; --ghost: #8892A6;
+  --ok: #5BD69A; --warn: #F5B935; --bad: #FF7A70; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #121722; --surface: #1A2130; --ink: #E6EAF2; --muted: #9AA4B8; --line: #2D3648; --focus: #56B4E9;
+  --map-lo: #071A2E; --map-hi: #3D5B80; --contour: #9CC8EE; --minimum: #FFFFFF; --start: #E6EAF2;
+  --m-gd: #FF8A4C; --m-newton: #F5B935; --m-bfgs: #2DC79A; --m-cg: #56B4E9; --m-sgd: #E39BC6;
+  --grid: #222A3A; --c1: #E6EAF2; --c0: #E6EAF2; --p1: #284566; --p0: #1A2130; --ghost: #8892A6;
+  --ok: #5BD69A; --warn: #F5B935; --bad: #FF7A70; color-scheme: dark }
+
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { background: var(--bg); color: var(--ink); font: 15px/1.5 var(--body); margin: 0 }
+.wrap { max-width: 1560px; margin: 0 auto; padding-inline: 20px; padding-block: 20px 40px; display: grid; gap: 18px }
+header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 20px }
+h1 { font: 700 1.55rem/1.15 var(--display); margin: 0; letter-spacing: -0.01em; text-wrap: balance }
+.sub { color: var(--muted); margin: 0; font-size: 0.92rem }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-width: 0 }
+canvas { display: block; width: 100%; touch-action: none }
+#plane { aspect-ratio: 1 / 1; border-radius: 6px; cursor: crosshair; max-width: 100% }
+#map { aspect-ratio: 1 / 1; border-radius: 6px; cursor: crosshair; max-width: 100% }
+#chart { aspect-ratio: 16 / 10; max-width: 100% }
+.readout table { font-size: 0.8rem } .readout th, .readout td { padding: 4px 6px } .readout td.sub { color: var(--muted); font-size: 0.75rem; padding-top: 0 }
+.hint { display: flex; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap; font-size: 0.85rem; color: var(--muted); margin-top: 8px }
+.mono, td.num, .val { font-family: var(--mono); font-variant-numeric: tabular-nums }
+.eq { font-family: var(--mono); font-size: 0.84rem; color: var(--muted); margin-top: 6px; overflow-wrap: anywhere }
+.note { font-size: 0.9rem; margin-top: 6px }
+.section-label { font-size: 0.72rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px }
+select, button, input[type=range] { font: inherit; color: inherit }
+select { width: 100%; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg) }
+.methods { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px }
+.chip { display: flex; align-items: center; gap: 8px; padding: 6px 9px; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; user-select: none; font-size: 0.9rem }
+.chip input { accent-color: var(--chip); margin: 0 }
+.chip .sw { width: 14px; height: 4px; border-radius: 2px; background: var(--chip); flex: none }
+.chip:has(input:checked) { border-color: var(--chip) }
+.row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 10px }
+.row label { font-size: 0.9rem }
+.row input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--focus) }
+.check { display: flex; align-items: center; gap: 8px; font-size: 0.9rem }
+.check input { accent-color: var(--focus); margin: 0 }
+.settings { display: grid; gap: 10px }
+fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px 10px; margin: 0; display: grid; gap: 8px; min-width: 0 }
+legend { font-size: 0.8rem; font-weight: 600; padding: 0 4px; color: var(--muted) }
+.play { display: flex; flex-wrap: wrap; gap: 8px }
+button { padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); cursor: pointer; font-weight: 600 }
+button.primary { background: var(--ink); color: var(--surface); border-color: var(--ink) }
+button.small { padding: 4px 10px; font-size: 0.85rem }
+button:focus-visible, select:focus-visible, input:focus-visible, .chip:focus-within { outline: 2px solid var(--focus); outline-offset: 2px }
+.tablewrap { overflow-x: auto }
+table { border-collapse: collapse; width: 100%; font-size: 0.86rem }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap }
+th { font-weight: 600; color: var(--muted); font-size: 0.75rem; letter-spacing: 0.04em; text-transform: uppercase }
+td.num { text-align: right }
+.name { display: flex; align-items: center; gap: 8px }
+.name .sw { width: 14px; height: 4px; border-radius: 2px; background: var(--chip) }
+.pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; border: 1px solid currentColor }
+.pill.run { color: var(--muted) } .pill.ok { color: var(--ok) } .pill.bad { color: var(--bad) } .pill.max { color: var(--warn) }
+.try { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; font-size: 0.9rem }
+.try b { font-weight: 600 }
+.legendline { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.8rem; color: var(--muted) }
+.legendline span::before { content: ""; display: inline-block; width: 16px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; background: var(--c) }
+.legendline span.nomark::before { display: none }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 8px }
+.toolbar select { width: auto }
+.figs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; align-items: start }
+.figs > .panel { height: 100% }
+.controls { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: start; gap: 14px 18px }
+.controls .col { display: grid; gap: 14px; align-content: start; min-width: 0 }
+@media (max-width: 1180px) { .figs { grid-template-columns: repeat(2, minmax(0, 1fr)) } .controls { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
+@media (max-width: 760px) { .figs, .controls { grid-template-columns: minmax(0, 1fr) } .wrap { padding-inline: 16px } }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto } }
+</style>
+
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Logistic Regression Training</h1>
+      <p class="sub">Training a classifier is optimization: choose the weights w = (b, w₁, w₂) that minimize the cross-entropy loss on the data</p>
+    </div>
+    <p class="sub mono" id="status">ready</p>
+  </header>
+
+  <div class="figs">
+    <div class="panel">
+      <p class="section-label" id="planelabel">Data and decision boundaries</p>
+      <div class="toolbar">
+        <label for="shade" class="check">shade p(y = 1 | x) for</label>
+        <select id="shade" aria-label="Method whose probabilities are shaded"></select>
+      </div>
+      <canvas id="plane" aria-label="Data points in the feature plane with each method's decision boundary. Click to add or remove points."></canvas>
+      <div class="hint"><span id="cursor" class="mono">x₁ = –, x₂ = –</span><span>● y = 1 · ○ y = 0 · line: p = ½ · click edits the data (see Data)</span></div>
+      <div class="eq" id="formula"></div>
+      <div class="note" id="scennote"></div>
+    </div>
+    <div class="panel">
+      <p class="section-label">Landscape: min<sub>b</sub> L(b, w₁, w₂)</p>
+      <canvas id="map" aria-label="Contours of the loss over w1 and w2, with the intercept b minimized out. Click to set the start."></canvas>
+      <div class="hint"><span id="mapcursor" class="mono">w₁ = –, w₂ = –</span><span>★ minimizer w* · ■ start · click to set (w₁, w₂)₀</span></div>
+      <div class="note" id="mapnote" style="color:var(--muted);font-size:0.82rem">For each (w₁, w₂) the intercept b is chosen to make L smallest, so the contours show the best loss reachable with that slope. Paths show (w₁, w₂) of each iterate.</div>
+    </div>
+    <div class="panel">
+      <div class="toolbar">
+        <p class="section-label" style="margin:0">Convergence vs</p>
+        <select id="xaxis" aria-label="Horizontal axis">
+          <option value="k">iteration k</option>
+          <option value="pass">passes through the data</option>
+        </select>
+        <select id="plotwhat" aria-label="Quantity to plot">
+          <option value="gap">loss gap L(w) − L*</option>
+          <option value="grad">gradient norm ‖∇L‖</option>
+        </select>
+      </div>
+      <canvas id="chart" aria-label="Convergence chart"></canvas>
+      <div class="legendline" id="chartlegend"></div>
+      <p class="section-label" style="margin-top:14px">Readout</p>
+      <div class="tablewrap readout"><table>
+        <thead><tr><th>method</th><th>status</th><th>k</th><th>L(w)</th><th>‖∇L‖</th></tr></thead>
+        <tbody id="readout"></tbody>
+      </table></div>
+      <div class="note" id="lstar" style="color:var(--muted);font-size:0.82rem"></div>
+    </div>
+  </div>
+
+  <div class="panel controls">
+    <div class="col">
+      <div>
+        <p class="section-label">Playback</p>
+        <div class="play">
+          <button class="primary" id="playbtn">Play</button>
+          <button id="stepbtn">Step</button>
+          <button id="finishbtn">Finish</button>
+          <button id="resetbtn">Reset</button>
+        </div>
+        <div class="row" style="margin-top:8px"><label for="speed">speed</label><span class="val" id="speedval"></span><input type="range" id="speed" min="1" max="60" step="1" value="4"></div>
+      </div>
+      <div>
+        <p class="section-label">Data set</p>
+        <select id="scen" aria-label="Data set"></select>
+      </div>
+      <fieldset>
+        <legend>Data</legend>
+        <label class="check"><input type="checkbox" id="stdz"> standardize features (z-scores)</label>
+        <div class="methods" role="radiogroup" aria-label="Click on the data plane">
+          <label class="chip" style="--chip: var(--focus)"><input type="radio" name="edit" value="1" checked>click adds ●</label>
+          <label class="chip" style="--chip: var(--focus)"><input type="radio" name="edit" value="0">click adds ○</label>
+          <label class="chip" style="--chip: var(--focus)"><input type="radio" name="edit" value="x">click erases</label>
+        </div>
+        <div class="play"><button class="small" id="resamplebtn">New sample</button><button class="small" id="restorebtn">Restore data set</button></div>
+      </fieldset>
+    </div>
+    <div class="col">
+      <div>
+        <p class="section-label">Methods</p>
+        <div class="methods" id="methods"></div>
+      </div>
+      <fieldset>
+        <legend>Start w₀</legend>
+        <div id="startsliders" class="settings"></div>
+        <div class="play"><button class="small" id="zerobtn">w₀ = 0</button><button class="small" id="randbtn">Random start</button></div>
+      </fieldset>
+    </div>
+    <div class="col settings">
+      <fieldset>
+        <legend>Loss</legend>
+        <div class="row"><label for="lam">regularization λ</label><span class="val" id="lamval"></span><input type="range" id="lam" min="-6" max="0" step="0.5" value="-6"></div>
+        <label class="check"><input type="checkbox" id="lamon"> add (λ/2)(w₁² + w₂²)</label>
+      </fieldset>
+      <fieldset>
+        <legend>Gradient descent</legend>
+        <label class="check"><input type="checkbox" id="gdls" checked> backtracking line search (start from α = 1)</label>
+        <div class="row" id="alpharow">
+          <label for="alpha">fixed step α</label><span class="val" id="alphaval"></span>
+          <input type="range" id="alpha" min="-3" max="1.5" step="0.05" value="0">
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Newton</legend>
+        <label class="check"><input type="checkbox" id="damped" checked> damped (backtracking line search)</label>
+      </fieldset>
+    </div>
+    <div class="col settings">
+      <fieldset>
+        <legend>Stochastic gradient descent</legend>
+        <div class="row"><label for="batch">batch size B</label><span class="val" id="batchval"></span><input type="range" id="batch" min="1" max="100" step="1" value="10"></div>
+        <div class="row"><label for="salpha">step α₀</label><span class="val" id="salphaval"></span><input type="range" id="salpha" min="-2" max="1" step="0.05" value="0"></div>
+        <label class="check"><input type="checkbox" id="decay"> decreasing step α<sub>k</sub> = α₀ / (1 + k/100)</label>
+      </fieldset>
+      <fieldset>
+        <legend>BFGS and conjugate gradient</legend>
+        <p class="note" style="margin:0;color:var(--muted);font-size:0.82rem">BFGS: B₀ = I, backtracking line search, update skipped if sᵀy ≤ 0. Conjugate gradient: Fletcher–Reeves, exact line search, restart every 3 steps.</p>
+      </fieldset>
+      <label class="check"><input type="checkbox" id="ghosts" checked> show earlier boundaries (faded)</label>
+    </div>
+  </div>
+
+  <div class="panel">
+    <p class="section-label">Try this</p>
+    <ol class="try" id="trylist">
+      <li><b>Speed.</b> In “Overlapping classes” Newton converges in 6 iterations, BFGS in 20 and gradient descent in 194. On the log scale the Newton and BFGS curves bend down (quadratic and superlinear convergence); gradient descent is a straight line (linear convergence). All three end with the same boundary and 88% accuracy.</li>
+      <li><b>Fixed step.</b> Turn off the line search of gradient descent. With α = 10 it converges in 24 iterations; with α = 20 it never settles and L stays near 0.365. The largest eigenvalue of ∇²L(w*) is 0.14, so a fixed step only works for α &lt; 2/0.14 ≈ 14.</li>
+      <li><b>Newton needs damping.</b> Click the map at (w₁, w₂) = (−1, −1), a boundary pointing the wrong way, and turn damping off. The second Newton step overshoots to w ≈ (1.1, −21, −27), L jumps from 0.73 to 41, every p<sub>i</sub> becomes 0 or 1 and the Hessian XᵀDX/m vanishes (“singular Hessian”). With damping on, the line search halves that step and Newton converges in 6 iterations.</li>
+      <li><b>Feature scaling is conditioning.</b> In “Unscaled features” the condition number of ∇²L(w*) is 1.2 × 10⁵. Gradient descent stops after 5000 iterations at L = 0.596 (L* = 0.4207) with a boundary that is still wrong; Newton needs 6 iterations and BFGS 22. Turn on <i>standardize features</i>: the condition number drops to 3.3 and gradient descent converges in 325 iterations. Newton still needs 6, and every method draws the same boundary as before with 80% accuracy: in the original units all three find w = (−7.86, 0.625, 0.0748). Standardizing changes the coordinates, not the classifier.</li>
+      <li><b>A narrow valley.</b> In “Correlated features” the landscape is a valley along w₁ ≈ −w₂ (condition number 94). Gradient descent creeps along it and needs 1873 iterations. Turn on <i>Conjugate gradient</i>: it converges in 16 iterations, BFGS in 17.</li>
+      <li><b>No minimizer.</b> In “Separable classes” L → 0 only as ‖w‖ → ∞. After 5000 iterations gradient descent is at L = 4.8 × 10⁻⁴ and w is still growing. Newton and BFGS stop after 23 and 34 iterations because ‖∇L‖ &lt; 10⁻¹⁰, at w ≈ (2.1, 33, 10.6) and (1.4, 33, 16.1): both are 100% accurate but give different boundaries. Turn on λ = 10⁻²: now w* = (0.090, 2.61, 1.21) exists, Newton converges in 7 iterations and gradient descent in 630.</li>
+      <li><b>Stochastic gradient descent.</b> Check <i>Stochastic GD</i> in “Overlapping classes” and plot against <i>passes through the data</i>. With B = 10 and α₀ = 1 the loss gap drops below 10⁻³ after 1.3 passes, while gradient descent needs 34 passes, but then it keeps jumping between about 10⁻⁵ and 2 × 10⁻²: with a fixed step SGD does not converge. Raise B to 50 and the noise shrinks to about 10⁻⁴; B = 100 = m is gradient descent with α = 1 and converges. Turn on <i>decreasing step</i>: over the last 1000 steps the gap stays below 1.3 × 10⁻⁵.</li>
+    </ol>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------- random numbers (seeded, so every visit shows the same data)
+function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function gauss(R) { const u = Math.max(R(), 1e-12), v = R(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+const sig = z => z >= 0 ? 1 / (1 + Math.exp(-z)) : Math.exp(z) / (1 + Math.exp(z));
+const log1pexp = z => z > 0 ? z + Math.log1p(Math.exp(-z)) : Math.log1p(Math.exp(z));   // log(1 + e^z) without overflow
+
+// ---------------------------------------------------------------- data sets: points (x₁, x₂) with labels y ∈ {0, 1}
+const SCEN = {
+  overlap: {
+    label: "Overlapping classes", x1: "x₁", x2: "x₂", seed: 7,
+    gen(R) { const P = []; for (let i = 0; i < 100; i++) { const y = i % 2; P.push([(y ? 1 : -1) * 0.9 + 1.1 * gauss(R), (y ? 0.6 : -0.6) + 1.1 * gauss(R), y]); } return P; },
+    note: "Two overlapping clouds: no line separates them, so the minimizer w* is finite and unique (L is strictly convex).",
+  },
+  scaled: {
+    label: "Unscaled features (hours, score)", x1: "hours studied", x2: "practice score", seed: 11,
+    gen(R) { const P = []; for (let i = 0; i < 100; i++) { const h = 10 * R(), s = Math.min(100, Math.max(0, 55 + 18 * gauss(R)));
+      P.push([h, s, +(R() < sig(-9 + 0.7 * h + 0.09 * s))]); } return P; },
+    note: "Pass (●) or fail (○) from hours studied (0–10) and a practice score (0–100). The features have very different scales, so the loss is a long narrow valley.",
+  },
+  correlated: {
+    label: "Correlated features", x1: "x₁", x2: "x₂", seed: 5,
+    gen(R) { const P = []; for (let i = 0; i < 100; i++) { const a = 1.4 * gauss(R), x1 = a + 0.25 * gauss(R), x2 = a + 0.25 * gauss(R);
+      P.push([x1, x2, +(R() < sig(4 * (x1 - x2) + 0.5 * a))]); } return P; },
+    note: "x₁ and x₂ almost agree; the label depends mostly on the small difference x₁ − x₂. Directions w₁ ≈ −w₂ are cheap, w₁ ≈ w₂ is steep: an ill-conditioned Hessian.",
+  },
+  separable: {
+    label: "Separable classes", x1: "x₁", x2: "x₂", seed: 3,
+    gen(R) { const P = []; for (let i = 0; i < 60; i++) { const y = i % 2; let p;
+      do { p = [(y ? 1 : -1) * 1.3 + 0.7 * gauss(R), (y ? 0.8 : -0.8) + 0.7 * gauss(R)]; } while ((y ? 1 : -1) * (p[0] + 0.6 * p[1]) < 0.4);
+      P.push([...p, y]); } return P; },
+    note: "A line separates the classes. Scaling up w makes every p_i closer to its label, so L → 0 but never reaches it: there is no minimizer unless λ > 0.",
+  },
+};
+const METHODS = [
+  { id: "gd", name: "Gradient descent", color: "--m-gd", on: true },
+  { id: "newton", name: "Newton", color: "--m-newton", on: true },
+  { id: "bfgs", name: "BFGS", color: "--m-bfgs", on: true },
+  { id: "cg", name: "Conjugate gradient", color: "--m-cg", on: false },
+  { id: "sgd", name: "Stochastic GD", color: "--m-sgd", on: false },
+];
+const MAXIT = 5000, GTOL = 1e-10;
+
+// ---------------------------------------------------------------- state
+const $ = id => document.getElementById(id);
+const S = { scen: "overlap", raw: [], X: [], y: [], mu: [0, 0], sd: [1, 1], start: [0, 0, 0], runs: {}, playing: false, timer: null, wstar: null, Lstar: 0, view: null };
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const nrm = v => Math.hypot(...v);
+const dotv = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
+const addv = (a, s, t = 1) => a.map((x, i) => x + t * s[i]);
+const fmt = v => !isFinite(v) ? "–" : (Math.abs(v) >= 1e4 || (Math.abs(v) < 1e-3 && v !== 0)) ? v.toExponential(2) : v.toPrecision(4);
+const lam = () => $("lamon").checked ? 10 ** +$("lam").value : 0;
+
+// ---------------------------------------------------------------- the loss and its derivatives
+// rows of the design matrix: (1, x_i1, x_i2) with the features as shown (raw, or z-scores if standardized)
+function model(w, needH = false, idx = null) {
+  const X = S.X, y = S.y, L = lam(), I = idx || null, m = I ? I.length : y.length;
+  let f = 0; const g = [0, 0, 0], H = needH ? [[0, 0, 0], [0, 0, 0], [0, 0, 0]] : null; let right = 0;
+  for (let q = 0; q < m; q++) {
+    const i = I ? I[q] : q, x = X[i], z = w[0] + w[1] * x[0] + w[2] * x[1], p = sig(z), r = p - y[i];
+    f += log1pexp(z) - y[i] * z;
+    g[0] += r; g[1] += r * x[0]; g[2] += r * x[1];
+    if ((z >= 0) === (y[i] === 1)) right++;
+    if (H) { const d = p * (1 - p), v = [1, x[0], x[1]]; for (let a = 0; a < 3; a++) for (let c = 0; c < 3; c++) H[a][c] += d * v[a] * v[c]; }
+  }
+  f = f / m + 0.5 * L * (w[1] ** 2 + w[2] ** 2);
+  for (let a = 0; a < 3; a++) g[a] /= m; g[1] += L * w[1]; g[2] += L * w[2];
+  const out = { f, g, acc: right / m };
+  if (H) { for (let a = 0; a < 3; a++) for (let c = 0; c < 3; c++) H[a][c] /= m; H[1][1] += L; H[2][2] += L; out.H = H; }
+  return out;
+}
+function solve(A, b) {   // Gaussian elimination with partial pivoting; null if (numerically) singular
+  const n = b.length, M = A.map((row, i) => [...row, b[i]]);
+  const scale = Math.max(1e-300, ...A.flat().map(Math.abs));
+  for (let c = 0; c < n; c++) {
+    let p = c; for (let i = c + 1; i < n; i++) if (Math.abs(M[i][c]) > Math.abs(M[p][c])) p = i;
+    if (Math.abs(M[p][c]) < 1e-14 * scale) return null;
+    [M[c], M[p]] = [M[p], M[c]];
+    for (let i = c + 1; i < n; i++) { const t = M[i][c] / M[c][c]; for (let k = c; k <= n; k++) M[i][k] -= t * M[c][k]; }
+  }
+  const x = new Array(n);
+  for (let i = n - 1; i >= 0; i--) { let s = M[i][n]; for (let k = i + 1; k < n; k++) s -= M[i][k] * x[k]; x[i] = s / M[i][i]; }
+  return x;
+}
+function symEig(A) {     // cyclic Jacobi eigenvalues of a small symmetric matrix
+  const n = A.length, a = A.map(r => r.slice());
+  for (let sweep = 0; sweep < 50; sweep++) {
+    let off = 0; for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) off += a[i][j] ** 2;
+    if (off < 1e-300) break;
+    for (let p = 0; p < n; p++) for (let q = p + 1; q < n; q++) {
+      if (Math.abs(a[p][q]) < 1e-300) continue;
+      const th = (a[q][q] - a[p][p]) / (2 * a[p][q]), t = Math.sign(th || 1) / (Math.abs(th) + Math.sqrt(th * th + 1)), c = 1 / Math.sqrt(t * t + 1), s = t * c;
+      for (let k = 0; k < n; k++) { const x = a[k][p], y = a[k][q]; a[k][p] = c * x - s * y; a[k][q] = s * x + c * y; }
+      for (let k = 0; k < n; k++) { const x = a[p][k], y = a[q][k]; a[p][k] = c * x - s * y; a[q][k] = s * x + c * y; }
+    }
+  }
+  return a.map((r, i) => r[i]);
+}
+
+// ---------------------------------------------------------------- methods: step(run, M) moves run.w; M = model at run.w
+// run.work counts passes through the data: each evaluation of L (with ∇L) on all m points is one pass, the Hessian one more,
+// a minibatch gradient B/m of a pass.
+function fcount(run, w) { run.work += 1; return model(w).f; }
+function backtrack(run, w, s, M, a = 1) {
+  const slope = dotv(M.g, s); let n = 0;
+  while (!(fcount(run, addv(w, s, a)) <= M.f + 1e-4 * a * slope) && n++ < 60) a /= 2;
+  return a;
+}
+function exactLine(run, w, s) {   // minimize φ(α) = L(w + αs) (convex in α) by safeguarded Newton on φ′(α) = 0
+  let a = 0;
+  for (let it = 0; it < 30; it++) {
+    const M = model(addv(w, s, a), true); run.work += 2;
+    const d1 = dotv(M.g, s), Hs = M.H.map(r => dotv(r, s)), d2 = dotv(s, Hs);
+    if (!(d2 > 0)) break;
+    let da = -d1 / d2;
+    if (Math.abs(da) * nrm(s) > 10) da = Math.sign(da) * 10 / nrm(s);
+    a += da;
+    if (Math.abs(da) <= 1e-12 * Math.max(1, Math.abs(a))) break;
+  }
+  return a;
+}
+const STEP = {
+  gd(run, M, opt) {
+    const s = M.g.map(x => -x);
+    run.w = addv(run.w, s, opt.gdls ? backtrack(run, run.w, s, M, 1) : opt.alpha);
+  },
+  newton(run, M, opt) {
+    const H = model(run.w, true).H; run.work += 1;
+    const s = solve(H, M.g.map(x => -x));
+    if (!s) { run.status = "bad"; run.note = "singular Hessian"; return; }
+    run.w = addv(run.w, s, opt.damped ? backtrack(run, run.w, s, M, 1) : 1);
+  },
+  bfgs(run, M) {
+    if (!run.Hi) run.Hi = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];          // approximation of H⁻¹
+    const s = run.Hi.map(r => -dotv(r, M.g)), a = backtrack(run, run.w, s, M, 1);
+    const wn = addv(run.w, s, a), Mn = model(wn); run.work += 1;
+    const d = s.map(x => a * x), yv = Mn.g.map((x, i) => x - M.g[i]), sy = dotv(d, yv);
+    if (sy > 1e-16 * nrm(d) * nrm(yv)) {     // H⁻¹ ← (I − ρ d yᵀ) H⁻¹ (I − ρ y dᵀ) + ρ d dᵀ
+      const rho = 1 / sy, Hy = run.Hi.map(r => dotv(r, yv)), yHy = dotv(yv, Hy);
+      run.Hi = run.Hi.map((r, i) => r.map((x, j) => x - rho * (d[i] * Hy[j] + Hy[i] * d[j]) + (rho * rho * yHy + rho) * d[i] * d[j]));
+    }
+    run.w = wn;
+  },
+  cg(run, M) {
+    const g = M.g;
+    if (!run.s || run.k % 3 === 0) run.s = g.map(x => -x);
+    else { const beta = dotv(g, g) / dotv(run.gprev, run.gprev); run.s = g.map((x, i) => -x + beta * run.s[i]); }
+    if (dotv(run.s, g) >= 0) run.s = g.map(x => -x);
+    run.gprev = g.slice();
+    run.w = addv(run.w, run.s, exactLine(run, run.w, run.s));
+  },
+  sgd(run, M, opt) {
+    const m = S.y.length, B = Math.min(opt.batch, m), idx = [];
+    for (let q = 0; q < B; q++) { if (run.pos >= m) { run.perm = shuffle(m, run.R); run.pos = 0; } idx.push(run.perm[run.pos++]); }
+    const g = model(run.w, false, idx).g, a = opt.decay ? opt.salpha / (1 + run.k / 100) : opt.salpha;
+    run.work += B / m - 1;   // the full-data evaluation after the step is only for the plots and is not counted
+    run.w = addv(run.w, g, -a);
+  },
+};
+function shuffle(m, R) { const p = [...Array(m).keys()]; for (let i = m - 1; i > 0; i--) { const j = Math.floor(R() * (i + 1)); [p[i], p[j]] = [p[j], p[i]]; } return p; }
+function options() { return { gdls: $("gdls").checked, alpha: 10 ** +$("alpha").value, damped: $("damped").checked,
+  batch: +$("batch").value, salpha: 10 ** +$("salpha").value, decay: $("decay").checked }; }
+
+function newRun(m) {
+  const w = S.start.slice(), M = model(w), R = rng(1234);
+  return { id: m.id, name: m.name, color: m.color, w, M, path: [w], loss: [M.f], grad: [nrm(M.g)], work: 1, works: [0], k: 0, status: "run",
+    R, perm: shuffle(S.y.length, R), pos: 0 };
+}
+function stepRun(run, opt = options()) {
+  if (run.status !== "run") return;
+  const before = run.w;
+  try { STEP[run.id](run, run.M, opt); } catch (e) { run.status = "bad"; run.note = "error"; return; }
+  if (run.status !== "run") return;
+  run.k++;
+  const M = model(run.w); run.M = M; run.work += 1;
+  run.path.push(run.w); run.loss.push(M.f); run.grad.push(nrm(M.g)); run.works.push(run.work - 1);
+  if (!run.w.every(isFinite) || !isFinite(M.f)) { run.status = "bad"; run.note = "diverged"; return; }
+  const moved = nrm(run.w.map((x, i) => x - before[i]));
+  if (nrm(M.g) < GTOL) { if (S.wstar) { run.status = "ok"; run.note = "converged"; } else { run.status = "max"; run.note = "stopped, no minimizer"; } }
+  else if (run.id !== "sgd" && moved === 0 && run.k > 1) {   // the line search can no longer decrease L in floating point
+    if (nrm(M.g) < 1e-6) { run.status = "ok"; run.note = "converged"; run.roundoff = true; } else { run.status = "max"; run.note = "stalled"; } }
+  else if (run.k >= MAXIT) { run.status = "max"; run.note = S.wstar ? `${MAXIT} iterations` : `${MAXIT} its, ‖w‖ growing`; }
+}
+// the minimizer w* (damped Newton from 0 to full accuracy); none for separable data with λ = 0
+function computeStar() {
+  let w = [0, 0, 0];
+  for (let it = 0; it < 200; it++) {
+    const M = model(w, true); if (nrm(M.g) < 1e-14) break;
+    const s = solve(M.H, M.g.map(x => -x)); if (!s) break;
+    let a = 1; while (model(addv(w, s, a)).f > M.f + 1e-4 * a * dotv(M.g, s) && a > 1e-10) a /= 2;
+    w = addv(w, s, a);
+  }
+  const M = model(w);
+  // with λ = 0 and every point on its correct side the classes are separable: L → 0 along t·w, t → ∞, and no minimizer exists
+  if (nrm(M.g) < 1e-9 && !(lam() === 0 && M.acc === 1)) { S.wstar = w; S.Lstar = M.f; } else { S.wstar = null; S.Lstar = 0; }
+}
+
+// ---------------------------------------------------------------- data, start and controls
+function selected() { return METHODS.filter(m => $("m_" + m.id).checked); }
+function loadScenario(key, seed) {
+  S.scen = key; const sc = SCEN[key]; S.seed = seed ?? sc.seed;
+  S.raw = sc.gen(rng(S.seed)); S.start = [0, 0, 0];
+  dataChanged();
+}
+function dataChanged() {
+  const P = S.raw, m = P.length;
+  S.mu = [0, 1].map(j => P.reduce((s, p) => s + p[j], 0) / Math.max(1, m));
+  S.sd = [0, 1].map(j => Math.sqrt(P.reduce((s, p) => s + (p[j] - S.mu[j]) ** 2, 0) / Math.max(1, m)) || 1);
+  const z = $("stdz").checked;
+  S.X = P.map(p => z ? [(p[0] - S.mu[0]) / S.sd[0], (p[1] - S.mu[1]) / S.sd[1]] : [p[0], p[1]]);
+  S.y = P.map(p => p[2]);
+  // the view of the data plane (in raw units; padded box around the points)
+  const xs = P.map(p => p[0]), ys = P.map(p => p[1]);
+  if (!S.box || S.box.scen !== S.scen) {
+    const lo = [Math.min(...xs), Math.min(...ys)], hi = [Math.max(...xs), Math.max(...ys)], pad = [0, 1].map(j => 0.12 * (hi[j] - lo[j] || 1));
+    S.box = { scen: S.scen, lo: [lo[0] - pad[0], lo[1] - pad[1]], hi: [hi[0] + pad[0], hi[1] + pad[1]] };
+  }
+  lossChanged();
+}
+function lossChanged() { computeStar(); field = null; S.view = null; buildStartSliders(); reset(); }
+function buildStartSliders() {
+  const box = $("startsliders"); box.innerHTML = "";
+  const v = mapView(), lim = [Math.max(10, 2 * Math.abs(S.wstar ? S.wstar[0] : 5)), v.half * 1.5 + Math.abs(v.c[0]), v.half * 1.5 + Math.abs(v.c[1])];
+  ["b", "w₁", "w₂"].forEach((nm, i) => {
+    const step = +(lim[i] / 200).toPrecision(1);
+    const d = document.createElement("div"); d.className = "row";
+    d.innerHTML = `<label for="w${i}">${nm}${i ? "" : " (intercept)"}</label><span class="val" id="w${i}val"></span>
+      <input type="range" id="w${i}" min="${-lim[i]}" max="${lim[i]}" step="${step}">`;
+    box.append(d);
+    d.querySelector("input").addEventListener("input", e => { S.start[i] = +e.target.value; startChanged(); });
+  });
+  syncStart();
+}
+function syncStart() { S.start.forEach((a, i) => { $("w" + i).value = a; $("w" + i + "val").textContent = fmt(a); }); }
+function startChanged() { syncStart(); pause(); reset(); }
+function reset() { S.runs = {}; for (const m of selected()) S.runs[m.id] = newRun(m); drawAll(); }
+function stepAll() {
+  const opt = options(); Object.values(S.runs).forEach(r => stepRun(r, opt));
+  drawAll();
+  if (Object.values(S.runs).every(r => r.status !== "run")) pause();
+}
+function finishAll() { pause(); const opt = options(); for (const r of Object.values(S.runs)) while (r.status === "run") stepRun(r, opt); drawAll(); }
+function play() { if (S.playing) return; if (Object.values(S.runs).every(r => r.status !== "run")) reset(); S.playing = true; $("playbtn").textContent = "Pause"; tick(); }
+function pause() { S.playing = false; $("playbtn").textContent = "Play"; clearTimeout(S.timer); }
+function tick() { if (!S.playing) return; stepAll(); S.timer = setTimeout(tick, 1000 / +$("speed").value); }
+function buildControls() {
+  for (const [k, v] of Object.entries(SCEN)) { const o = document.createElement("option"); o.value = k; o.textContent = v.label; $("scen").append(o); }
+  const none = document.createElement("option"); none.value = ""; none.textContent = "none"; $("shade").append(none);
+  for (const m of METHODS) {
+    const l = document.createElement("label"); l.className = "chip"; l.style.setProperty("--chip", `var(${m.color})`);
+    l.innerHTML = `<input type="checkbox" id="m_${m.id}" ${m.on ? "checked" : ""}><span class="sw"></span>${m.name}`;
+    $("methods").append(l);
+    l.querySelector("input").addEventListener("change", () => { pause(); reset(); });
+    const o = document.createElement("option"); o.value = m.id; o.textContent = m.name; $("shade").append(o);
+  }
+  $("shade").value = "newton";
+  $("scen").addEventListener("change", () => { pause(); loadScenario($("scen").value); syncLabels(); });
+  $("stdz").addEventListener("change", () => { pause(); dataChanged(); syncLabels(); });
+  for (const id of ["lam", "lamon"]) $(id).addEventListener("input", () => { pause(); syncLabels(); lossChanged(); });
+  for (const id of ["alpha", "gdls", "damped", "batch", "salpha", "decay"]) $(id).addEventListener("input", () => { syncLabels(); pause(); reset(); });
+  $("speed").addEventListener("input", syncLabels);
+  for (const id of ["ghosts", "shade"]) $(id).addEventListener("change", drawPlane);
+  for (const id of ["plotwhat", "xaxis"]) $(id).addEventListener("change", drawChart);
+  $("playbtn").addEventListener("click", () => S.playing ? pause() : play());
+  $("stepbtn").addEventListener("click", () => { pause(); stepAll(); });
+  $("finishbtn").addEventListener("click", finishAll);
+  $("resetbtn").addEventListener("click", () => { pause(); reset(); });
+  $("zerobtn").addEventListener("click", () => { S.start = [0, 0, 0]; startChanged(); });
+  $("randbtn").addEventListener("click", () => { const v = mapView(); S.start = [0, v.c[0] + (2 * Math.random() - 1) * v.half, v.c[1] + (2 * Math.random() - 1) * v.half]; startChanged(); });
+  $("resamplebtn").addEventListener("click", () => { pause(); S.box = null; loadScenario(S.scen, (S.seed * 7919 + 13) % 100003); });
+  $("restorebtn").addEventListener("click", () => { pause(); S.box = null; loadScenario(S.scen); });
+  document.addEventListener("keydown", e => {
+    if (e.target.matches("input, select, button")) return;
+    if (e.code === "Space") { e.preventDefault(); S.playing ? pause() : play(); }
+    if (e.code === "ArrowRight") { pause(); stepAll(); }
+  });
+  planePointer(); mapPointer();
+}
+function syncLabels() {
+  $("alphaval").textContent = (10 ** +$("alpha").value).toPrecision(3);
+  $("alpharow").style.opacity = $("gdls").checked ? 0.4 : 1;
+  $("salphaval").textContent = (10 ** +$("salpha").value).toPrecision(3);
+  $("batchval").textContent = $("batch").value;
+  $("lamval").textContent = (10 ** +$("lam").value).toExponential(0);
+  $("speedval").textContent = `${$("speed").value} steps/s`;
+  const sc = SCEN[S.scen], z = $("stdz").checked;
+  const xv = z ? "u" : "x";
+  $("formula").innerHTML = `L(w) = −(1/m) Σ [y<sub>i</sub> log p<sub>i</sub> + (1 − y<sub>i</sub>) log(1 − p<sub>i</sub>)]${lam() ? " + (λ/2)(w₁² + w₂²)" : ""}, ` +
+    `p<sub>i</sub> = 1/(1 + e<sup>−z<sub>i</sub></sup>), z<sub>i</sub> = b + w₁${xv}<sub>i1</sub> + w₂${xv}<sub>i2</sub>, m = ${S.y.length} points` +
+    (z ? ` · u<sub>j</sub> = (x<sub>j</sub> − mean) / std` : "") +
+    `<br>Same as (1/m) Σ [log(1 + e<sup>z<sub>i</sub></sup>) − y<sub>i</sub> z<sub>i</sub>], because log p<sub>i</sub> = z<sub>i</sub> − log(1 + e<sup>z<sub>i</sub></sup>) and log(1 − p<sub>i</sub>) = −log(1 + e<sup>z<sub>i</sub></sup>).`;
+  $("scennote").textContent = sc.note;
+  $("planelabel").textContent = `Data: ${sc.x1} across, ${sc.x2} up${z ? " (original units)" : ""}`;
+}
+// ---------------------------------------------------------------- pointer: edit the data, set the start on the map
+function planeToData(e) { const r = $("plane").getBoundingClientRect(), B = S.box;
+  return [B.lo[0] + (e.clientX - r.left) / r.width * (B.hi[0] - B.lo[0]), B.hi[1] - (e.clientY - r.top) / r.height * (B.hi[1] - B.lo[1])]; }
+function planePointer() {
+  const c = $("plane");
+  c.addEventListener("click", e => {
+    const p = planeToData(e), mode = document.querySelector('input[name="edit"]:checked').value, B = S.box, r = c.getBoundingClientRect();
+    const dpx = q => Math.hypot((q[0] - p[0]) / (B.hi[0] - B.lo[0]) * r.width, (q[1] - p[1]) / (B.hi[1] - B.lo[1]) * r.height);
+    pause();
+    if (mode === "x") { let best = -1, bd = 12; S.raw.forEach((q, i) => { const d = dpx(q); if (d < bd) { bd = d; best = i; } }); if (best < 0 || S.raw.length <= 2) return; S.raw.splice(best, 1); }
+    else S.raw.push([p[0], p[1], +mode]);
+    dataChanged(); syncLabels();
+  });
+  c.addEventListener("mousemove", e => { const p = planeToData(e); $("cursor").textContent = `x₁ = ${fmt(p[0])}, x₂ = ${fmt(p[1])}`; });
+}
+function mapToW(e) { const r = $("map").getBoundingClientRect(), v = mapView();
+  return [v.c[0] - v.half + (e.clientX - r.left) / r.width * 2 * v.half, v.c[1] + v.half - (e.clientY - r.top) / r.height * 2 * v.half]; }
+function mapPointer() {
+  const c = $("map");
+  c.addEventListener("click", e => { const t = mapToW(e); S.start[1] = t[0]; S.start[2] = t[1]; startChanged(); });
+  c.addEventListener("mousemove", e => { const t = mapToW(e); $("mapcursor").textContent = `w₁ = ${fmt(t[0])}, w₂ = ${fmt(t[1])}, min_b L = ${fmt(profile(t[0], t[1], 0).f)}`; });
+}
+// ---------------------------------------------------------------- drawing helpers
+function fitCanvas(c) { const r = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } return dpr; }
+function hexRGB(h) { h = h.replace("#", ""); if (h.length === 3) h = [...h].map(c => c + c).join(""); return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16)); }
+function star(ctx, p, r, col, edge) {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.45 : r; ctx.lineTo(p[0] + rr * Math.cos(a), p[1] + rr * Math.sin(a)); }
+  ctx.closePath(); if (edge) { ctx.strokeStyle = edge; ctx.lineWidth = r / 4; ctx.stroke(); } ctx.fillStyle = col; ctx.fill();
+}
+// weights act on the features as shown (raw or z-scores); convert to raw coordinates of the plane: z = b + w·x
+function rawW(w) {
+  if (!$("stdz").checked) return w;
+  const a1 = w[1] / S.sd[0], a2 = w[2] / S.sd[1];
+  return [w[0] - a1 * S.mu[0] - a2 * S.mu[1], a1, a2];
+}
+// ---------------------------------------------------------------- drawing: the data plane
+function drawPlane() {
+  const c = $("plane"), dpr = fitCanvas(c), ctx = c.getContext("2d"), W = c.width, B = S.box;
+  const px = p => [(p[0] - B.lo[0]) / (B.hi[0] - B.lo[0]) * W, (B.hi[1] - p[1]) / (B.hi[1] - B.lo[1]) * W];
+  ctx.clearRect(0, 0, W, W);
+  // probability shading for one method
+  const sh = $("shade").value, srun = S.runs[sh];
+  if (srun) {
+    const N = 90, img = new ImageData(N, N), w = rawW(srun.w), c0 = hexRGB(css("--p0")), c1 = hexRGB(css("--p1"));
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const x = B.lo[0] + (i + 0.5) / N * (B.hi[0] - B.lo[0]), y = B.hi[1] - (j + 0.5) / N * (B.hi[1] - B.lo[1]), p = sig(w[0] + w[1] * x + w[2] * y), k = 4 * (j * N + i);
+      for (let q = 0; q < 3; q++) img.data[k + q] = c0[q] + p * (c1[q] - c0[q]); img.data[k + 3] = 255;
+    }
+    const off = document.createElement("canvas"); off.width = off.height = N; off.getContext("2d").putImageData(img, 0, 0);
+    ctx.imageSmoothingEnabled = true; ctx.drawImage(off, 0, 0, W, W);
+  }
+  // grid and ticks
+  ctx.strokeStyle = css("--grid"); ctx.lineWidth = 1 * dpr; ctx.font = `${10 * dpr}px ${css("--mono")}`; ctx.fillStyle = css("--muted");
+  for (let j = 0; j < 2; j++) {
+    const span = B.hi[j] - B.lo[j], e = 10 ** Math.floor(Math.log10(span / 4)), st = [1, 2, 5, 10].map(f => f * e).find(s => span / s <= 6);
+    for (let v = Math.ceil(B.lo[j] / st) * st; v <= B.hi[j]; v += st) {
+      const q = px(j ? [B.lo[0], v] : [v, B.lo[1]]);
+      ctx.beginPath(); if (j) { ctx.moveTo(0, q[1]); ctx.lineTo(W, q[1]); } else { ctx.moveTo(q[0], 0); ctx.lineTo(q[0], W); } ctx.stroke();
+      const t = +v.toPrecision(6) + ""; if (j) ctx.fillText(t, 4 * dpr, q[1] - 3 * dpr); else ctx.fillText(t, q[0] + 3 * dpr, W - 5 * dpr);
+    }
+  }
+  // boundary b + w₁x₁ + w₂x₂ = 0, clipped to the box
+  const line = (w, col, lw, alpha, dash) => {
+    const [b, a1, a2] = rawW(w), pts = [];
+    if (Math.abs(a1) + Math.abs(a2) < 1e-300) return;
+    const [x0, y0] = B.lo, [x1, y1] = B.hi;
+    if (Math.abs(a2) > 1e-300) for (const x of [x0, x1]) { const y = -(b + a1 * x) / a2; if (y >= y0 && y <= y1) pts.push([x, y]); }
+    if (Math.abs(a1) > 1e-300) for (const y of [y0, y1]) { const x = -(b + a2 * y) / a1; if (x >= x0 && x <= x1) pts.push([x, y]); }
+    if (pts.length < 2) return;
+    ctx.strokeStyle = col; ctx.lineWidth = lw * dpr; ctx.globalAlpha = alpha; ctx.setLineDash(dash ? [6 * dpr, 4 * dpr] : []);
+    const p0 = px(pts[0]), p1 = px(pts[1]); ctx.beginPath(); ctx.moveTo(...p0); ctx.lineTo(...p1); ctx.stroke();
+    ctx.globalAlpha = 1; ctx.setLineDash([]);
+  };
+  const runs = Object.values(S.runs);
+  if ($("ghosts").checked) for (const r of runs) { const col = css(r.color); for (const w of r.path.slice(Math.max(0, r.path.length - 40), -1)) line(w, col, 1.5, 0.18); }
+  line(S.start, css("--ghost"), 1.8, 0.9, true);
+  for (const r of runs) { line(r.w, css("--surface"), 6, 1); line(r.w, css(r.color), 3, 1); }
+  // points
+  for (let i = 0; i < S.raw.length; i++) {
+    const p = S.raw[i], q = px(p);
+    ctx.beginPath(); ctx.arc(q[0], q[1], 4.6 * dpr, 0, 2 * Math.PI);
+    if (p[2]) { ctx.fillStyle = css("--c1"); ctx.fill(); }
+    else { ctx.strokeStyle = css("--c0"); ctx.lineWidth = 1.8 * dpr; ctx.beginPath(); ctx.arc(q[0], q[1], 3.8 * dpr, 0, 2 * Math.PI); ctx.stroke(); }
+  }
+}
+// ---------------------------------------------------------------- drawing: landscape min_b L(b, w₁, w₂)
+let field = null;
+function profile(w1, w2, b0) {   // minimize the convex function b ↦ L(b, w₁, w₂) by Newton's method in one variable
+  const X = S.X, y = S.y, m = y.length, s = X.map(x => w1 * x[0] + w2 * x[1]);
+  let b = b0, f = 0;
+  for (let it = 0; it < 30; it++) {
+    let g = 0, h = 0; for (let i = 0; i < m; i++) { const p = sig(b + s[i]); g += p - y[i]; h += p * (1 - p); }
+    if (h < 1e-300) break;
+    let db = -g / h; if (Math.abs(db) > 5) db = 5 * Math.sign(db); b += db;
+    if (Math.abs(db) < 1e-9) break;
+  }
+  for (let i = 0; i < m; i++) { const z = b + s[i]; f += log1pexp(z) - y[i] * z; }
+  return { f: f / m + 0.5 * lam() * (w1 * w1 + w2 * w2), b };
+}
+function mapView() {
+  if (S.view) return S.view;
+  let ref = S.wstar;
+  if (!ref) {   // separable: frame the regularized solution for λ = 0.01
+    const save = $("lamon").checked, sv = $("lam").value; $("lamon").checked = true; $("lam").value = -2;
+    computeStar(); ref = S.wstar; $("lamon").checked = save; $("lam").value = sv; computeStar(); ref = ref ? ref.map(x => 2 * x) : [0, 1, 1];
+  }
+  const a = [S.start[1], S.start[2]], b = [ref[1], ref[2]];
+  const half = Math.max(1.4 * Math.max(Math.abs(b[0]), Math.abs(b[1]), Math.abs(a[0]), Math.abs(a[1])), 0.05);
+  S.view = { c: [0, 0], half }; return S.view;
+}
+function computeField() {
+  const v = mapView(), N = 110, Z = new Float64Array(N * N);
+  for (let j = 0; j < N; j++) { let b = S.wstar ? S.wstar[0] : 0;
+    for (let i = 0; i < N; i++) {
+      const w1 = v.c[0] - v.half + (i + 0.5) / N * 2 * v.half, w2 = v.c[1] + v.half - (j + 0.5) / N * 2 * v.half, P = profile(w1, w2, b);
+      b = P.b; Z[j * N + i] = P.f;
+    } }
+  let lo = Infinity, hi = -Infinity; for (const z of Z) { lo = Math.min(lo, z); hi = Math.max(hi, z); }
+  const base = Math.min(lo, S.Lstar);
+  for (let k = 0; k < Z.length; k++) Z[k] = Math.log10(Z[k] - base + 1e-3 * (hi - base));
+  lo = Infinity; hi = -Infinity; for (const z of Z) { lo = Math.min(lo, z); hi = Math.max(hi, z); }
+  return { N, Z, lo, hi, key: S.view };
+}
+function marching(ctx, F, level, W, H) {
+  const { N, Z } = F, sx = W / N, sy = H / N;
+  ctx.beginPath();
+  for (let j = 0; j < N - 1; j++) for (let i = 0; i < N - 1; i++) {
+    const a = Z[j * N + i], b = Z[j * N + i + 1], c = Z[(j + 1) * N + i + 1], d = Z[(j + 1) * N + i], pts = [];
+    const edge = (z1, z2, x1, y1, x2, y2) => { if ((z1 < level) !== (z2 < level)) { const t = (level - z1) / (z2 - z1); pts.push([(x1 + t * (x2 - x1) + 0.5) * sx, (y1 + t * (y2 - y1) + 0.5) * sy]); } };
+    edge(a, b, i, j, i + 1, j); edge(b, c, i + 1, j, i + 1, j + 1); edge(c, d, i + 1, j + 1, i, j + 1); edge(d, a, i, j + 1, i, j);
+    for (let k = 0; k + 1 < pts.length; k += 2) { ctx.moveTo(...pts[k]); ctx.lineTo(...pts[k + 1]); }
+  }
+  ctx.stroke();
+}
+function drawMap() {
+  const c = $("map"), dpr = fitCanvas(c), ctx = c.getContext("2d"), W = c.width;
+  if (!field || field.key !== mapView()) field = computeField();
+  const v = mapView(), mp = w => [(w[0] - v.c[0] + v.half) / (2 * v.half) * W, (v.c[1] + v.half - w[1]) / (2 * v.half) * W];
+  const F = field, lo = hexRGB(css("--map-lo")), hi = hexRGB(css("--map-hi")), img = new ImageData(F.N, F.N);
+  for (let k = 0; k < F.N * F.N; k++) {
+    const t = Math.min(1, Math.max(0, (F.Z[k] - F.lo) / (F.hi - F.lo || 1))), s = Math.pow(t, 0.8);
+    for (let q = 0; q < 3; q++) img.data[4 * k + q] = lo[q] + s * (hi[q] - lo[q]); img.data[4 * k + 3] = 255;
+  }
+  const off = document.createElement("canvas"); off.width = off.height = F.N; off.getContext("2d").putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = true; ctx.drawImage(off, 0, 0, W, W);
+  ctx.strokeStyle = css("--contour"); ctx.globalAlpha = 0.5; ctx.lineWidth = 1 * dpr;
+  for (let i = 1; i <= 16; i++) marching(ctx, F, F.lo + (F.hi - F.lo) * (i / 17) ** 1.2, W, W);
+  ctx.globalAlpha = 1;
+  // axes through 0 and tick labels
+  ctx.font = `600 ${10.5 * dpr}px ${css("--mono")}`; ctx.lineJoin = "round";
+  const lab = (t, x, y) => { ctx.lineWidth = 3 * dpr; ctx.strokeStyle = css("--surface"); ctx.strokeText(t, x, y); ctx.fillStyle = css("--ink"); ctx.fillText(t, x, y); };
+  const e = 10 ** Math.floor(Math.log10(v.half)), st = [0.5, 1, 2, 5].map(f => f * e).find(s => v.half / s <= 3);
+  for (let t = Math.ceil((v.c[0] - v.half) / st) * st; t < v.c[0] + v.half; t += st) { const q = mp([t, 0]); lab(`w₁=${+t.toPrecision(4)}`, q[0] + 3 * dpr, W - 6 * dpr); }
+  for (let t = Math.ceil((v.c[1] - v.half) / st) * st; t < v.c[1] + v.half; t += st) { const q = mp([0, t]); lab(`w₂=${+t.toPrecision(4)}`, 5 * dpr, q[1] - 4 * dpr); }
+  if (S.wstar) star(ctx, mp([S.wstar[1], S.wstar[2]]), 9 * dpr, css("--minimum"), css("--map-hi"));
+  for (const run of Object.values(S.runs)) {
+    const col = css(run.color); ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 2.2 * dpr;
+    ctx.beginPath(); run.path.forEach((w, i) => { const q = mp([w[1], w[2]]); i ? ctx.lineTo(...q) : ctx.moveTo(...q); }); ctx.stroke();
+    for (const w of run.path.slice(run.id === "sgd" ? -40 : -300)) { const q = mp([w[1], w[2]]); ctx.beginPath(); ctx.arc(q[0], q[1], 2.6 * dpr, 0, 7); ctx.fill(); }
+    const q = mp([run.w[1], run.w[2]]); ctx.beginPath(); ctx.arc(q[0], q[1], 5 * dpr, 0, 7); ctx.fill();
+  }
+  const sp = mp([S.start[1], S.start[2]]); ctx.fillStyle = css("--start"); ctx.strokeStyle = css("--map-hi"); ctx.lineWidth = 1.5 * dpr;
+  ctx.fillRect(sp[0] - 6 * dpr, sp[1] - 6 * dpr, 12 * dpr, 12 * dpr); ctx.strokeRect(sp[0] - 6 * dpr, sp[1] - 6 * dpr, 12 * dpr, 12 * dpr);
+}
+// ---------------------------------------------------------------- drawing: convergence chart
+function drawChart() {
+  const c = $("chart"), dpr = fitCanvas(c), ctx = c.getContext("2d"), W = c.width, H = c.height;
+  ctx.clearRect(0, 0, W, H);
+  const what = $("plotwhat").value, byPass = $("xaxis").value === "pass", runs = Object.values(S.runs);
+  const xs = r => byPass ? r.works : r.path.map((_, k) => k);
+  const xmax = Math.max(10, ...runs.map(r => { const a = xs(r); return a[a.length - 1]; }));
+  const padL = 44 * dpr, padB = 26 * dpr, padT = 8 * dpr, padR = 10 * dpr, ylo = -16, yhi = 1;
+  const X = k => padL + (k / xmax) * (W - padL - padR), Y = v => padT + (yhi - v) / (yhi - ylo) * (H - padT - padB);
+  ctx.font = `${11 * dpr}px ${css("--mono")}`; ctx.fillStyle = css("--muted"); ctx.strokeStyle = css("--line"); ctx.lineWidth = 1 * dpr;
+  for (let v = -16; v <= 0; v += 4) { ctx.beginPath(); ctx.moveTo(padL, Y(v)); ctx.lineTo(W - padR, Y(v)); ctx.stroke(); ctx.fillText(`1e${v}`, 2 * dpr, Y(v) + 4 * dpr); }
+  const e = Math.pow(10, Math.floor(Math.log10(xmax))), tick = e / (xmax / e < 2.5 ? 2 : 1);
+  ctx.textAlign = "center";
+  for (let k = 0; k <= xmax; k += tick) if (X(k) < W - 16 * dpr) ctx.fillText(String(+k.toPrecision(4)), X(k), H - 8 * dpr);
+  ctx.textAlign = "left";
+  for (const run of runs) {
+    ctx.strokeStyle = css(run.color); ctx.fillStyle = css(run.color); ctx.lineWidth = 2.2 * dpr; ctx.beginPath();
+    const vals = what === "gap" ? run.loss.map(f => f - S.Lstar) : run.grad, xv = xs(run);
+    const ys = vals.map(v => Math.max(ylo, Math.min(yhi, Math.log10(Math.max(v, 1e-30)))));
+    ys.forEach((y, k) => k ? ctx.lineTo(X(xv[k]), Y(y)) : ctx.moveTo(X(xv[k]), Y(y))); ctx.stroke();
+    if (run.k < 60) ys.forEach((y, k) => { ctx.beginPath(); ctx.arc(X(xv[k]), Y(y), 2.4 * dpr, 0, 7); ctx.fill(); });
+  }
+  $("chartlegend").innerHTML = runs.map(r => `<span style="--c: var(${r.color})">${r.name}</span>`).join("");
+}
+// ---------------------------------------------------------------- readout
+function drawTable() {
+  const rows = Object.values(S.runs).map(r => {
+    const label = r.status === "run" ? "running" : r.note;
+    return `<tr><td><span class="name" style="--chip: var(${r.color})"><span class="sw"></span>${r.name}</span></td>
+      <td><span class="pill ${r.status}"${r.roundoff ? ' title="the line search can no longer decrease L in floating point"' : ""}>${label}</span></td><td class="num">${r.k}</td><td class="num">${fmt(r.M.f)}</td>
+      <td class="num">${fmt(nrm(r.M.g))}</td></tr>
+      <tr><td class="sub" colspan="5">w = (${r.w.map(fmt).join(", ")}) · accuracy ${(100 * r.M.acc).toFixed(0)}% · ${fmt(r.works[r.works.length - 1])} passes through the data</td></tr>`;
+  });
+  $("readout").innerHTML = rows.join("") || `<tr><td colspan="5">Select at least one method.</td></tr>`;
+  $("lstar").innerHTML = S.wstar ? `Minimizer w* = (${S.wstar.map(fmt).join(", ")}), L* = ${S.Lstar.toPrecision(8)}, condition number of ∇²L(w*): ${fmt(cond())}`
+    : `No minimizer: the classes are separable and λ = 0, so inf L = 0 is not attained. The chart plots L(w) − 0.`;
+  const live = Object.values(S.runs).filter(r => r.status === "run").length;
+  $("status").textContent = `${SCEN[S.scen].label} · m = ${S.y.length}${$("stdz").checked ? " · standardized" : ""}${lam() ? ` · λ = ${lam().toExponential(0)}` : ""} · ${live ? live + " running" : "all stopped"}`;
+}
+function cond() { const w = symEig(model(S.wstar, true).H); return Math.max(...w) / Math.min(...w); }
+function drawAll() { drawPlane(); drawMap(); drawChart(); drawTable(); }
+
+// ---------------------------------------------------------------- boot
+buildControls();
+const hash = location.hash.replace("#", "");
+if (hash === "sgd") { $("m_sgd").checked = true; $("m_bfgs").checked = false; $("m_cg").checked = false; $("shade").value = "sgd"; }
+S.scen = SCEN[hash] ? hash : "overlap";
+$("scen").value = S.scen; loadScenario(S.scen); syncLabels();
+window.addEventListener("resize", () => drawAll());
+try { window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawAll); } catch (e) {}
+new MutationObserver(drawAll).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+</script>
+</html>

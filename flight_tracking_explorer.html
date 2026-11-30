@@ -1,0 +1,679 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Flight Tracking</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Spline+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Flight tracking: a flight from New York JFK to Lisbon LIS follows the great circle (the shortest path on the sphere).
+   Position reports (time, latitude, longitude, altitude) arrive at irregular times: often near land (radar / ADS-B ground
+   stations, range 400 km), rarely over the ocean. Each method interpolates the reports and resamples the track onto an
+   equally spaced time grid t_k = k Δt. The true track is known, so every error can be measured.
+   Layout (instructor's final choice, v3): smaller map with playback under it, scenario, methods, report settings and grid in a narrow third column, profile and error plots stacked, the other controls in a third column; readout and resampled track side by side; method definitions below; "Try this" at the bottom.
+   Coastlines: Natural Earth 1:50m land (public domain), clipped to 84°W–0°, 28°N–58°N and simplified. */
+:root {
+  --bg: #F6F8FB; --surface: #FFFFFF; --ink: #1F2433; --muted: #5B6478; --line: #D9DEE7; --focus: #0072B2;
+  --m-hold: #7C8597; --m-lin: #D55E00; --m-gc: #009E73; --m-spline: #0072B2; --m-pchip: #E69F00; --m-xyz: #CC79A7;
+  --grid: #E8ECF2; --sea: #EEF3F9; --land: #F4F0E6; --coast: #B8C0CC; --gapfill: #F6ECE3; --gapband: #EBCDB5; --pt: #1F2433;
+  --ok: #1E7F4F; --warn: #A35A00; --bad: #B3261E;
+  --display: "Spline Sans", "Segoe UI", system-ui, sans-serif;
+  --body: "Spline Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121722; --surface: #1A2130; --ink: #E6EAF2; --muted: #9AA4B8; --line: #2D3648; --focus: #56B4E9;
+  --m-hold: #9AA4B8; --m-lin: #FF8A4C; --m-gc: #2DC79A; --m-spline: #56B4E9; --m-pchip: #F5B935; --m-xyz: #E39BC6;
+  --grid: #222A3A; --sea: #15202F; --land: #252B37; --coast: #3E485C; --gapfill: #2A2328; --gapband: #5A3E30; --pt: #E6EAF2;
+  --ok: #5BD69A; --warn: #F5B935; --bad: #FF7A70; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #121722; --surface: #1A2130; --ink: #E6EAF2; --muted: #9AA4B8; --line: #2D3648; --focus: #56B4E9;
+  --m-hold: #9AA4B8; --m-lin: #FF8A4C; --m-gc: #2DC79A; --m-spline: #56B4E9; --m-pchip: #F5B935; --m-xyz: #E39BC6;
+  --grid: #222A3A; --sea: #15202F; --land: #252B37; --coast: #3E485C; --gapfill: #2A2328; --gapband: #5A3E30; --pt: #E6EAF2;
+  --ok: #5BD69A; --warn: #F5B935; --bad: #FF7A70; color-scheme: dark }
+
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { background: var(--bg); color: var(--ink); font: 15px/1.5 var(--body); margin: 0 }
+.wrap { max-width: 1560px; margin: 0 auto; padding-inline: 20px; padding-block: 20px 40px; display: grid; gap: 18px }
+header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 20px }
+h1 { font: 700 1.55rem/1.15 var(--display); margin: 0; letter-spacing: -0.01em; text-wrap: balance }
+.sub { color: var(--muted); margin: 0; font-size: 0.92rem }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-width: 0 }
+canvas { display: block; width: 100%; touch-action: none }
+#map { aspect-ratio: 1.45 / 1; border-radius: 6px; max-width: 100% }
+#series, #err { aspect-ratio: 16 / 9; max-width: 100%; cursor: crosshair }
+.hint { display: flex; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap; font-size: 0.85rem; color: var(--muted); margin-top: 8px }
+.mono, td.num, .val { font-family: var(--mono); font-variant-numeric: tabular-nums }
+.eq { font-family: var(--mono); font-size: 0.84rem; color: var(--muted); margin-top: 6px; overflow-wrap: anywhere }
+.note { font-size: 0.9rem; margin-top: 6px }
+.section-label { font-size: 0.72rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px }
+select, button, input[type=range] { font: inherit; color: inherit }
+select { width: 100%; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg) }
+.methods { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px }
+.chip { display: flex; align-items: center; gap: 8px; padding: 6px 9px; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; user-select: none; font-size: 0.9rem }
+.chip input { accent-color: var(--chip); margin: 0 }
+.chip .sw { width: 14px; height: 4px; border-radius: 2px; background: var(--chip); flex: none }
+.chip:has(input:checked) { border-color: var(--chip) }
+.row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 10px }
+.row label { font-size: 0.9rem }
+.row input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--focus) }
+.check { display: flex; align-items: center; gap: 8px; font-size: 0.9rem }
+.check input { accent-color: var(--focus); margin: 0 }
+.settings { display: grid; gap: 10px }
+fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px 10px; margin: 0; display: grid; gap: 8px; min-width: 0 }
+legend { font-size: 0.8rem; font-weight: 600; padding: 0 4px; color: var(--muted) }
+.play { display: flex; flex-wrap: wrap; gap: 8px }
+button { padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); cursor: pointer; font-weight: 600 }
+button.primary { background: var(--ink); color: var(--surface); border-color: var(--ink) }
+button.small { padding: 4px 10px; font-size: 0.85rem }
+button:focus-visible, select:focus-visible, input:focus-visible, .chip:focus-within { outline: 2px solid var(--focus); outline-offset: 2px }
+.tablewrap { overflow-x: auto }
+table { border-collapse: collapse; width: 100%; font-size: 0.86rem }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap }
+th { font-weight: 600; color: var(--muted); font-size: 0.75rem; letter-spacing: 0.04em; text-transform: uppercase }
+th.num { text-align: right }
+td.num { text-align: right }
+td.best { font-weight: 700; color: var(--ok) }
+tr.now td { background: color-mix(in srgb, var(--focus) 10%, transparent) }
+.name { display: flex; align-items: center; gap: 8px }
+.name .sw { width: 14px; height: 4px; border-radius: 2px; background: var(--chip) }
+.try { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; font-size: 0.9rem }
+.try b { font-weight: 600 }
+.legendline { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.8rem; color: var(--muted); margin-top: 4px }
+.legendline span::before { content: ""; display: inline-block; width: 16px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; background: var(--c) }
+.legendline span.dash::before { background: repeating-linear-gradient(90deg, var(--c) 0 4px, transparent 4px 7px) }
+.legendline span.dot::before { width: 8px; height: 8px; border-radius: 50% }
+.legendline span.nomark::before { display: none }
+.legendline span.box::before { width: 14px; height: 10px; border-radius: 2px; border: 1px solid var(--line) }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 8px }
+.toolbar select { width: auto }
+.toolbar .section-label { margin: 0 }
+/* layout v2: intro strip; map + playback + reports | profile and error plots | scenario, methods, grid; then readout | resampled track; then method definitions */
+.intro { display: grid; gap: 4px; padding-block: 10px }
+.main { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 0.56fr); gap: 18px; align-items: start }
+.leftcol, .stack { display: grid; gap: 18px; align-content: start; min-width: 0 }
+.side { display: grid; gap: 14px; align-content: start }
+.side .methods { grid-template-columns: minmax(0, 1fr) }
+.errbar { flex-wrap: nowrap } .errbar select { flex: 1 1 auto; min-width: 0 } .errbar .check, .errbar .section-label { flex: none; white-space: nowrap }
+/* the map column is as tall as the plot column: the map canvas takes the free height */
+.main { align-items: stretch } .leftcol { display: flex; flex-direction: column } #mappanel { flex: 1 1 auto; display: flex; flex-direction: column }
+#mappanel #map { flex: 1 1 0; min-height: 280px; aspect-ratio: auto }
+.side { gap: 10px } .side .methods { gap: 4px } .side .chip { padding: 4px 9px } .side fieldset { gap: 4px }
+.lower { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start }
+.defs { display: grid; gap: 6px; font-size: 0.86rem }
+.defs .name { font-weight: 600 }
+.defs .eq { margin-top: 0 }
+@media (max-width: 1180px) { #mappanel #map { flex: none; min-height: 0; aspect-ratio: 1.45 / 1 } .main { grid-template-columns: repeat(2, minmax(0, 1fr)) } .side { grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)) } .lower { grid-template-columns: minmax(0, 1fr) } }
+@media (max-width: 760px) { .main, .side { grid-template-columns: minmax(0, 1fr) } .wrap { padding-inline: 16px } }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto } }
+</style>
+
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Flight Tracking</h1>
+      <p class="sub">New York (JFK) to Lisbon (LIS) along the great circle: position reports at irregular times, resampled onto an equally spaced time grid by interpolation</p>
+    </div>
+    <p class="sub mono" id="status">ready</p>
+  </header>
+
+  <div class="panel intro">
+    <div class="note" id="scennote" style="margin:0"></div>
+    <div class="note" style="color:var(--muted)">Map: lat/lon (plate carrée), so a straight line on the map is linear in latitude and longitude, and the great circle is curved. Shaded: more than 400 km from land, out of range of radar and ADS-B ground stations. Click a plot to move the time t.</div>
+  </div>
+
+  <div class="main">
+    <div class="leftcol">
+      <div class="panel" id="mappanel">
+      <div class="toolbar">
+        <p class="section-label">Map</p>
+        <select id="zoom" aria-label="Map and chart window">
+          <option value="all">whole flight</option>
+          <option value="600">±600 km and ±45 min around the aircraft</option>
+          <option value="120">±120 km and ±10 min around the aircraft</option>
+          <option value="25">±25 km and ±2 min around the aircraft</option>
+        </select>
+      </div>
+      <canvas id="map" aria-label="Map of the North Atlantic with the true great-circle track, the position reports and each method's interpolated track"></canvas>
+      <div class="legendline" id="maplegend"></div>
+        <div class="hint"><span id="cursor" class="mono">–</span></div>
+      </div>
+      <div class="panel settings">
+        <div>
+          <p class="section-label">Playback</p>
+          <div class="play">
+            <button class="primary" id="playbtn">Play</button>
+            <button id="resetbtn">Reset</button>
+            <button id="reseed">New random report times</button>
+            <button id="csvbtn">Save the resampled track (CSV)</button>
+          </div>
+          <div class="row" style="margin-top:8px"><label for="tseek">time after takeoff t</label><span class="val" id="tseekval"></span><input type="range" id="tseek" min="0" max="400" step="0.25" value="0"></div>
+        </div>
+      </div>
+    </div>
+    <div class="stack">
+      <div class="panel">
+        <div class="toolbar">
+          <select id="qty" aria-label="Quantity plotted against time">
+            <option value="lat">latitude φ(t)</option>
+            <option value="lon">longitude λ(t)</option>
+            <option value="alt">altitude h(t)</option>
+            <option value="gs">ground speed</option>
+          </select>
+        </div>
+        <canvas id="series" aria-label="The chosen quantity against time: true value, reports and each method. Click to move the time t."></canvas>
+        <div class="legendline" id="serieslegend"></div>
+        <div class="note" id="seriesnote" style="color:var(--muted);font-size:0.82rem"></div>
+      </div>
+      <div class="panel">
+        <div class="toolbar errbar">
+          <p class="section-label">Error vs time</p>
+          <select id="errkind" aria-label="Error plotted">
+            <option value="pos">position error (km)</option>
+            <option value="xt">off the path: cross-track (km)</option>
+            <option value="at">along the path: ahead or behind (km)</option>
+            <option value="alt">altitude error (ft)</option>
+          </select>
+          <label class="check"><input type="checkbox" id="logy" checked> log scale</label>
+        </div>
+        <canvas id="err" aria-label="Error of each method against time. Click to move the time t."></canvas>
+        <div class="legendline" id="errlegend"></div>
+      </div>
+    </div>
+    <div class="panel side settings">
+      <div>
+        <p class="section-label">Scenario</p>
+        <select id="scen" aria-label="Scenario"></select>
+      </div>
+      <div>
+        <p class="section-label">Interpolation methods</p>
+        <div class="methods" id="methods"></div>
+      </div>
+        <fieldset>
+          <legend>Position reports</legend>
+          <div class="row"><label for="land">interval near land</label><span class="val" id="landval"></span><input type="range" id="land" min="0" max="7" step="1" value="2"></div>
+          <div class="row"><label for="ocean">interval over the ocean</label><span class="val" id="oceanval"></span><input type="range" id="ocean" min="0" max="8" step="1" value="4"></div>
+          <div class="row"><label for="jit">irregular timing</label><span class="val" id="jitval"></span><input type="range" id="jit" min="0" max="0.9" step="0.1" value="0.5"></div>
+          <div class="row"><label for="noise">position noise σ</label><span class="val" id="noiseval"></span><input type="range" id="noise" min="0" max="7" step="1" value="0"></div>
+        </fieldset>
+        <fieldset>
+          <legend>Equally spaced grid t<sub>k</sub> = k Δt</legend>
+          <div class="row"><label for="dt">grid step Δt</label><select id="dt" style="width:auto">
+            <option value="0.5">30 s</option><option value="1" selected>1 min</option><option value="2">2 min</option><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option></select></div>
+          <div class="row"><label for="focus">grid points shown and saved</label></div>
+          <select id="focus" aria-label="Method whose grid points are shown on the map and saved"></select>
+        </fieldset>
+        <label class="check"><input type="checkbox" id="showrep" checked> show the position reports</label>
+        <label class="check"><input type="checkbox" id="showgrid" checked> show the grid points on the map</label>
+    </div>
+  </div>
+
+  <div class="lower">
+    <div class="panel">
+      <p class="section-label" id="readlabel">Readout: errors at the grid points</p>
+      <div class="tablewrap"><table>
+        <thead><tr><th>method</th><th class="num" title="largest distance from the true position">max error</th><th class="num">RMS error</th><th class="num" title="largest distance from the great circle">off path</th><th class="num" title="largest altitude error">altitude</th><th class="num" title="altitude outside the range of the two reports around t_k">overshoot</th><th class="num" title="RMS ground-speed error">speed RMS</th></tr></thead>
+        <tbody id="readout"></tbody>
+      </table></div>
+    </div>
+    <div class="panel">
+      <p class="section-label" style="margin-top:14px" id="gridlabel">Resampled track near t</p>
+      <div class="tablewrap"><table>
+        <thead><tr><th class="num">k</th><th class="num">t<sub>k</sub></th><th class="num">latitude</th><th class="num">longitude</th><th class="num">altitude</th><th class="num">ground speed</th><th class="num">error</th></tr></thead>
+        <tbody id="gridrows"></tbody>
+      </table></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <p class="section-label">Methods</p>
+    <div class="defs" id="formula"></div>
+      <div class="note" style="color:var(--muted);font-size:0.82rem">Max and RMS error = distance from the true position at t<sub>k</sub>. Off path = largest distance from the great circle. Altitude = largest altitude error. Overshoot = how far the altitude leaves the range of the two reports around t<sub>k</sub>. Speed RMS = RMS error of the ground speed, from central differences on the grid: ‖p(t<sub>k+1</sub>) − p(t<sub>k−1</sub>)‖ / 2Δt (great-circle distance).</div>
+  </div>
+
+  <div class="panel">
+    <p class="section-label">Try this</p>
+    <ol class="try" id="try"><li><b>A straight line on the map is not the shortest path.</b> Choose “Lost contact over the Atlantic”: no reports for 3 h 19 min (2:34 to 5:53). <i>Linear in lat/lon</i> draws a straight line on the map and passes up to 158.9 km south of the great circle (max error 160.8 km, at 4:15). The <i>great circle (slerp)</i> never leaves the path (off path 0.00 m); its max error of 31.3 km is all along the path (switch the error to <i>along the path</i>): it assumes a constant speed, but the wind changes the ground speed. Turn on <i>Last report (hold)</i>: the display freezes at the last radar contact and is 2,900 km behind when contact returns.</li>
+<li><b>Interpolate in the right coordinates.</b> Same scenario. <i>Cubic spline in lat/lon</i> leaves the path by 2.23 km and <i>PCHIP in lat/lon</i> by 63.8 km, because latitude and longitude are not linear along a great circle. <i>Cubic spline in x, y, z</i> interpolates the unit vectors from the Earth's centre and divides by the length: every report lies in the plane of the great circle, so every combination of them does too, and the track stays on the path (off path 0.00 m).</li>
+<li><b>The reports set the accuracy, the grid does not.</b> In “Typical flight” (reports every 40 min over the ocean) the cubic spline in lat/lon has max error 6.70 km against 17.1 km for the great circle and 18.6 km for linear in lat/lon: it follows the changing speed (RMS speed error 8 km/h against 21 km/h). Now change the grid step Δt from 1 min to 10 min: the max errors hardly change (6.57, 17.0 and 18.5 km), since the grid only samples the same interpolant. To make the track better you need more reports, not a finer grid.</li>
+<li><b>A spline invents a climb.</b> Choose “Step climb between sparse reports”. The aircraft climbs from 35,000 to 37,000 ft between 4:00 and 4:02; the reports around it are at 3:51 (35,000 ft) and 4:06 (37,000 ft). The cubic spline overshoots to 37,811 ft at 4:22 and dips to 34,663 ft at 3:42 (overshoot 811 ft), although every report is either 35,000 or 37,000 ft. PCHIP and linear stay between 35,000 and 37,000 (overshoot 0 ft). No method knows when the climb happened, so all of them miss the altitude by about 1,100–1,300 ft near 4:00.</li>
+<li><b>Speed from noisy positions.</b> Choose “Noisy reports”: a report every 30 s with σ = 0.3 km. The ground speed chart (10 s steps) is very noisy, although the position error is only about 0.6 km RMS. On the grid, the RMS speed error of the cubic spline is 17 km/h for Δt = 30 s, 9 km/h for 1 min and 6 km/h for 5 min, then grows again to 21 km/h for 10 min. A small step amplifies the noise, a large step misses the changes in speed: the same trade-off as for finite differences (Heath Ch 8).</li>
+</ol>
+  </div>
+</div>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------- geography (sphere, R = 6371 km)
+const R = 6371, KM_PER_DEG = Math.PI * R / 180, FT_PER_KM = 3280.84;
+const JFK = { name: "New York JFK", lat: 40.6413, lon: -73.7781 }, LIS = { name: "Lisbon LIS", lat: 38.7742, lon: -9.1342 };
+const PLACES = [["Boston", 42.36, -71.06], ["Halifax", 44.65, -63.57], ["St. John's", 47.56, -52.71], ["Azores", 37.74, -25.67], ["Porto", 41.15, -8.61], ["Madrid", 40.42, -3.70]];
+const COVER = { range: 400, exit: 2063, enter: 4963 };   // along-track km where the track leaves / re-enters 400 km of land (Natural Earth 1:50m)
+const COAST = [[[-81.46,30.73],[-81.48,30.9],[-81.42,30.97],[-81.46,30.73]],[[-76.5,34.64],[-76.44,34.76],[-76.21,34.94],[-76.5,34.64]],[[-75.5,35.77],[-75.46,35.56],[-75.51,35.28],[-75.68,35.21],[-75.54,35.28],[-75.5,35.77]],[[-75.14,38.18],[-75.38,37.87],[-75.1,38.3],[-75.14,38.18]],[[-72.18,41.05],[-71.9,41.06],[-73.19,40.65],[-73.9,40.57],[-73.8,40.64],[-74.01,40.58],[-74.03,40.64],[-73.88,40.79],[-73.65,40.84],[-73.57,40.92],[-72.63,40.99],[-72.27,41.15],[-72.58,40.92],[-72.18,41.05]],[[-69.99,41.3],[-70.06,41.25],[-70.23,41.29],[-70.06,41.33],[-70.04,41.4],[-69.99,41.3]],[[-70.51,41.38],[-70.79,41.33],[-70.83,41.36],[-70.62,41.46],[-70.51,41.38]],[[-71.24,41.49],[-71.35,41.47],[-71.23,41.65],[-71.24,41.49]],[[-82.87,55.16],[-82.58,55.15],[-82.39,55.07],[-82.23,54.86],[-82.42,54.24],[-82.24,54.04],[-82.14,53.82],[-82.19,53.61],[-82.16,53.26],[-82.29,53.03],[-81.6,52.43],[-81.61,52.32],[-81.83,52.22],[-81.47,52.2],[-80.66,51.76],[-80.44,51.39],[-80.85,51.12],[-80.48,51.31],[-80.1,51.28],[-79.84,51.17],[-79.35,50.76],[-79.71,51.12],[-79.69,51.35],[-79.5,51.57],[-79.3,51.62],[-79.26,51.55],[-79.04,51.46],[-78.9,51.2],[-78.86,51.38],[-78.73,51.5],[-78.98,51.77],[-78.45,52.26],[-78.53,52.31],[-78.56,52.49],[-78.74,52.66],[-78.72,52.86],[-78.9,53.04],[-79.1,53.66],[-79.04,53.82],[-78.95,53.83],[-79.08,53.93],[-79.0,54.0],[-79.24,54.1],[-79.14,54.16],[-79.36,54.26],[-79.6,54.6],[-79.71,54.67],[-78.48,55.01],[-77.89,55.24],[-77.17,55.66],[-76.65,56.11],[-76.53,56.5],[-76.57,57.18],[-76.81,57.66],[-77.14,58.0],[-68.82,58.0],[-69.04,57.9],[-68.59,58.0],[-62.33,58.0],[-61.96,57.91],[-61.9,57.86],[-61.99,57.77],[-61.93,57.67],[-62.08,57.56],[-62.5,57.49],[-61.92,57.42],[-61.85,57.37],[-61.98,57.25],[-61.63,57.18],[-61.33,57.01],[-61.37,56.68],[-62.06,56.7],[-62.38,56.79],[-62.3,56.83],[-62.5,56.8],[-61.74,56.53],[-62.01,56.45],[-61.94,56.42],[-61.43,56.36],[-61.71,56.29],[-61.71,56.23],[-61.36,56.22],[-61.3,56.05],[-61.45,56.0],[-61.19,55.96],[-61.09,55.87],[-60.74,55.94],[-60.56,55.73],[-60.48,55.81],[-60.34,55.78],[-60.41,55.65],[-60.19,55.48],[-60.62,55.06],[-60.21,55.24],[-59.76,55.31],[-59.69,55.2],[-59.44,55.18],[-59.84,54.81],[-59.26,55.2],[-59.0,55.15],[-58.78,54.84],[-58.4,54.77],[-58.2,54.87],[-57.96,54.88],[-57.93,54.77],[-57.83,54.72],[-57.4,54.59],[-57.7,54.39],[-58.15,54.35],[-58.44,54.23],[-58.63,54.05],[-58.92,54.03],[-59.5,53.83],[-59.82,53.83],[-60.06,53.73],[-60.14,53.6],[-60.4,53.65],[-60.1,53.49],[-60.29,53.39],[-60.25,53.34],[-60.33,53.27],[-60.15,53.31],[-59.83,53.5],[-59.32,53.64],[-58.65,53.98],[-57.93,54.1],[-58.32,54.11],[-58.36,54.15],[-58.31,54.2],[-57.42,54.16],[-57.13,53.79],[-57.52,53.61],[-57.39,53.56],[-57.33,53.47],[-56.84,53.74],[-56.52,53.77],[-56.35,53.62],[-56.11,53.59],[-55.97,53.47],[-55.8,53.21],[-55.89,53.0],[-55.83,52.88],[-55.87,52.74],[-55.8,52.64],[-56.32,52.54],[-55.75,52.47],[-55.71,52.43],[-55.78,52.36],[-56.01,52.39],[-55.67,52.19],[-56.02,51.93],[-56.98,51.46],[-57.46,51.47],[-58.09,51.31],[-58.51,51.3],[-59.17,50.78],[-59.82,50.42],[-59.89,50.32],[-60.08,50.25],[-60.81,50.25],[-61.72,50.1],[-61.92,50.23],[-62.72,50.3],[-63.24,50.24],[-63.85,50.31],[-64.17,50.27],[-65.27,50.32],[-65.76,50.26],[-65.96,50.29],[-66.13,50.2],[-66.5,50.21],[-66.94,49.99],[-67.37,49.35],[-68.28,49.2],[-68.22,49.15],[-68.54,49.06],[-68.93,48.83],[-69.37,48.39],[-69.67,48.2],[-71.02,48.46],[-70.84,48.37],[-70.5,48.35],[-69.97,48.21],[-69.78,48.1],[-69.99,47.74],[-70.45,47.42],[-70.71,47.14],[-71.27,46.8],[-71.88,46.69],[-72.2,46.56],[-72.68,46.29],[-72.98,46.21],[-73.48,45.74],[-73.71,45.71],[-74.04,45.5],[-74.32,45.53],[-74.0,45.43],[-73.97,45.35],[-74.71,45.0],[-73.76,45.4],[-73.56,45.43],[-73.16,46.01],[-72.73,46.18],[-72.11,46.55],[-71.26,46.76],[-70.52,47.03],[-70.07,47.38],[-69.47,47.97],[-68.82,48.37],[-68.24,48.63],[-66.6,49.13],[-65.52,49.27],[-64.84,49.19],[-64.57,49.1],[-64.22,48.87],[-64.21,48.81],[-64.51,48.84],[-64.25,48.69],[-64.25,48.55],[-64.35,48.42],[-64.63,48.36],[-64.82,48.2],[-65.26,48.02],[-65.48,48.03],[-65.93,48.19],[-66.08,48.1],[-66.45,48.12],[-66.7,48.02],[-66.36,48.06],[-65.85,47.91],[-65.61,47.67],[-65.0,47.85],[-65.05,47.79],[-64.7,47.72],[-64.85,47.57],[-64.91,47.37],[-65.32,47.1],[-65.19,47.05],[-64.83,47.06],[-64.91,46.89],[-64.82,46.7],[-64.73,46.67],[-64.65,46.36],[-64.54,46.24],[-63.92,46.17],[-63.83,46.11],[-64.06,46.02],[-63.7,45.86],[-63.51,45.87],[-63.29,45.75],[-62.7,45.74],[-62.75,45.65],[-62.48,45.62],[-61.96,45.87],[-61.78,45.66],[-61.49,45.69],[-61.35,45.57],[-61.28,45.44],[-61.46,45.37],[-61.11,45.35],[-61.03,45.29],[-63.31,44.64],[-63.6,44.68],[-63.54,44.54],[-63.61,44.48],[-63.82,44.51],[-64.0,44.64],[-64.1,44.49],[-64.17,44.59],[-64.29,44.55],[-64.34,44.44],[-64.28,44.33],[-64.86,43.87],[-65.09,43.73],[-65.23,43.73],[-65.33,43.67],[-65.34,43.55],[-65.48,43.52],[-65.74,43.56],[-65.89,43.8],[-65.98,43.81],[-66.04,43.74],[-66.13,43.81],[-66.19,44.14],[-66.1,44.37],[-65.87,44.57],[-66.15,44.44],[-66.09,44.5],[-65.92,44.62],[-65.62,44.68],[-65.5,44.76],[-65.73,44.7],[-64.9,45.12],[-64.45,45.26],[-64.41,45.31],[-64.45,45.34],[-64.33,45.31],[-64.35,45.14],[-64.14,45.02],[-64.18,45.15],[-64.09,45.22],[-63.37,45.36],[-64.6,45.41],[-64.75,45.32],[-64.87,45.35],[-64.91,45.37],[-64.83,45.48],[-64.31,45.84],[-64.48,45.81],[-64.63,45.95],[-64.59,45.81],[-64.78,45.64],[-65.88,45.22],[-66.11,45.32],[-66.03,45.42],[-66.18,45.34],[-66.11,45.26],[-66.14,45.23],[-66.44,45.1],[-66.51,45.14],[-66.87,45.07],[-66.92,45.15],[-67.12,45.17],[-67.11,44.89],[-66.99,44.83],[-67.19,44.68],[-67.36,44.7],[-67.65,44.56],[-67.84,44.58],[-67.91,44.45],[-68.06,44.38],[-68.15,44.5],[-68.37,44.45],[-68.45,44.51],[-68.53,44.26],[-68.81,44.34],[-68.71,44.44],[-68.79,44.45],[-68.76,44.57],[-68.96,44.43],[-69.07,44.1],[-69.23,43.99],[-69.34,44.0],[-69.52,43.9],[-69.56,43.98],[-69.62,43.88],[-69.65,43.99],[-69.73,43.85],[-69.8,43.91],[-69.81,43.77],[-69.87,43.82],[-69.97,43.79],[-69.97,43.86],[-70.18,43.77],[-70.27,43.67],[-70.2,43.63],[-70.73,43.07],[-70.83,42.83],[-70.74,42.67],[-70.62,42.67],[-70.61,42.62],[-70.83,42.55],[-71.05,42.33],[-70.74,42.23],[-70.62,42.04],[-70.66,41.99],[-70.55,41.94],[-70.51,41.8],[-70.43,41.76],[-70.3,41.73],[-70.0,41.83],[-70.11,42.03],[-70.24,42.09],[-70.11,42.08],[-69.98,41.96],[-69.95,41.68],[-70.4,41.63],[-70.66,41.53],[-70.7,41.71],[-71.17,41.49],[-71.2,41.64],[-71.15,41.75],[-71.27,41.68],[-71.39,41.8],[-71.36,41.7],[-71.52,41.38],[-72.92,41.29],[-73.58,41.02],[-73.99,40.75],[-73.87,41.06],[-73.88,41.17],[-73.97,41.25],[-73.93,40.91],[-74.26,40.53],[-74.24,40.46],[-74.0,40.45],[-73.97,40.4],[-74.08,39.79],[-74.06,39.99],[-74.26,39.61],[-74.33,39.54],[-74.41,39.55],[-74.43,39.39],[-74.58,39.32],[-74.79,39.0],[-74.92,38.94],[-74.9,39.15],[-75.14,39.21],[-75.52,39.49],[-75.42,39.79],[-75.15,39.87],[-75.07,39.98],[-75.46,39.78],[-75.59,39.64],[-75.57,39.48],[-75.41,39.28],[-75.31,38.97],[-75.09,38.78],[-75.19,38.59],[-75.07,38.58],[-75.04,38.43],[-75.07,38.37],[-75.12,38.41],[-75.16,38.26],[-75.35,38.07],[-75.59,37.56],[-75.81,37.43],[-75.93,37.15],[-76.0,37.26],[-75.98,37.4],[-75.66,37.95],[-75.85,37.97],[-75.8,38.09],[-75.93,38.17],[-75.86,38.36],[-76.05,38.28],[-76.26,38.44],[-76.26,38.6],[-76.02,38.63],[-76.21,38.76],[-76.34,38.71],[-76.3,38.82],[-76.17,38.85],[-76.24,38.94],[-76.33,38.91],[-76.31,39.01],[-76.19,38.99],[-76.14,39.08],[-76.13,39.12],[-76.22,39.06],[-76.24,39.19],[-76.07,39.37],[-75.88,39.38],[-76.0,39.41],[-75.87,39.51],[-75.97,39.5],[-75.96,39.59],[-76.06,39.56],[-76.1,39.43],[-76.22,39.38],[-76.25,39.44],[-76.28,39.32],[-76.33,39.4],[-76.42,39.22],[-76.57,39.27],[-76.43,39.13],[-76.47,39.03],[-76.56,39.07],[-76.49,38.95],[-76.5,38.53],[-76.39,38.37],[-76.57,38.44],[-76.68,38.61],[-76.67,38.54],[-76.64,38.45],[-76.41,38.27],[-76.34,38.09],[-76.77,38.26],[-76.87,38.39],[-76.89,38.29],[-77.0,38.45],[-77.23,38.41],[-77.22,38.54],[-77.02,38.78],[-77.03,38.89],[-77.05,38.78],[-77.26,38.6],[-77.31,38.4],[-77.23,38.34],[-77.05,38.36],[-76.91,38.2],[-76.55,38.09],[-76.26,37.89],[-76.34,37.68],[-76.49,37.68],[-76.94,38.1],[-77.11,38.17],[-76.55,37.67],[-76.31,37.57],[-76.37,37.53],[-76.27,37.5],[-76.26,37.36],[-76.4,37.39],[-76.39,37.3],[-76.45,37.27],[-76.76,37.51],[-76.28,37.05],[-76.4,36.99],[-76.63,37.22],[-77.25,37.33],[-76.67,37.17],[-76.49,36.9],[-76.24,36.95],[-76.0,36.91],[-75.76,36.23],[-75.53,35.82],[-75.73,36.1],[-75.95,36.66],[-75.99,36.47],[-75.82,36.11],[-76.15,36.28],[-76.15,36.15],[-76.27,36.19],[-76.23,36.12],[-76.38,36.13],[-76.56,36.02],[-76.68,36.08],[-76.73,36.23],[-76.73,35.96],[-76.07,35.97],[-76.08,35.69],[-76.0,35.72],[-75.98,35.9],[-75.85,35.96],[-75.76,35.84],[-75.77,35.65],[-76.17,35.35],[-76.49,35.4],[-76.58,35.53],[-76.74,35.43],[-77.04,35.53],[-76.51,35.27],[-76.63,35.07],[-76.78,34.99],[-77.07,35.15],[-76.97,35.03],[-76.74,34.94],[-76.46,34.99],[-76.36,34.94],[-76.44,34.84],[-76.73,34.71],[-77.13,34.71],[-77.3,34.6],[-77.41,34.73],[-77.38,34.53],[-77.75,34.28],[-77.93,33.94],[-77.95,34.17],[-78.01,33.91],[-78.41,33.92],[-78.84,33.72],[-79.14,33.41],[-79.19,33.24],[-79.23,33.4],[-79.28,33.14],[-79.59,33.0],[-79.61,32.91],[-79.8,32.79],[-79.93,32.81],[-79.89,32.73],[-79.94,32.67],[-80.36,32.5],[-80.63,32.51],[-80.47,32.42],[-80.58,32.29],[-80.65,32.4],[-80.71,32.34],[-80.8,32.45],[-80.69,32.22],[-80.85,32.11],[-80.92,31.94],[-81.11,31.88],[-81.07,31.79],[-81.2,31.7],[-81.17,31.61],[-81.26,31.54],[-81.18,31.53],[-81.29,31.37],[-81.38,31.35],[-81.29,31.26],[-81.36,31.17],[-81.44,31.2],[-81.52,30.8],[-81.25,29.79],[-80.9,29.05],[-80.52,28.49],[-80.58,28.27],[-80.5,28.0],[-80.61,28.18],[-80.61,28.52],[-80.69,28.34],[-80.73,28.46],[-80.69,28.58],[-80.81,28.76],[-80.75,28.38],[-80.57,28.0],[-82.81,28.0],[-82.66,28.49],[-82.65,28.89],[-82.77,29.05],[-83.29,29.45],[-83.69,29.93],[-84.0,30.08],[-84.0,55.31],[-82.99,55.23],[-82.87,55.16]],[[-68.41,44.36],[-68.24,44.44],[-68.19,44.33],[-68.31,44.32],[-68.32,44.25],[-68.39,44.28],[-68.41,44.36]],[[-73.48,45.7],[-73.57,45.47],[-73.96,45.44],[-73.69,45.56],[-73.48,45.7]],[[-73.86,45.57],[-73.72,45.67],[-73.57,45.69],[-73.7,45.59],[-73.86,45.57]],[[-71.12,46.86],[-70.97,46.96],[-70.83,47.0],[-70.91,46.92],[-71.12,46.86]],[[-79.27,52.09],[-79.43,51.94],[-79.64,52.01],[-79.27,52.09]],[[-82.04,53.05],[-81.85,53.19],[-81.14,53.21],[-80.77,52.92],[-80.71,52.79],[-80.8,52.73],[-81.01,52.76],[-82.04,53.05]],[[-79.14,56.16],[-79.18,56.21],[-79.5,55.87],[-79.76,55.81],[-79.5,56.09],[-79.54,56.13],[-79.9,55.87],[-80.01,55.91],[-79.52,56.33],[-79.46,56.54],[-79.43,56.45],[-79.55,56.19],[-79.46,56.21],[-79.27,56.6],[-78.96,56.42],[-78.91,56.32],[-79.23,55.88],[-79.27,55.92],[-79.14,56.16]],[[-78.76,56.42],[-78.67,56.44],[-78.67,56.26],[-78.91,56.13],[-78.76,56.42]],[[-80.01,56.32],[-79.58,56.47],[-79.69,56.33],[-80.09,56.21],[-80.01,56.32]],[[-79.58,56.78],[-79.48,56.69],[-79.58,56.64],[-79.58,56.78]],[[-79.81,57.56],[-79.74,57.61],[-79.71,57.56],[-79.81,57.44],[-79.81,57.56]],[[-17.73,28.72],[-17.76,28.57],[-17.86,28.49],[-18.0,28.76],[-17.93,28.84],[-17.8,28.85],[-17.73,28.72]],[[-64.73,32.29],[-64.86,32.27],[-64.67,32.38],[-64.73,32.29]],[[-25.03,36.96],[-25.16,36.94],[-25.2,37.0],[-25.08,37.02],[-25.03,36.96]],[[-25.73,37.76],[-25.85,37.89],[-25.18,37.84],[-25.25,37.74],[-25.73,37.76]],[[-28.55,38.52],[-28.4,38.55],[-28.06,38.41],[-28.45,38.41],[-28.55,38.52]],[[-28.61,38.55],[-28.74,38.52],[-28.84,38.6],[-28.7,38.64],[-28.61,38.55]],[[-27.83,38.54],[-28.31,38.74],[-27.78,38.56],[-27.83,38.54]],[[-27.04,38.74],[-27.1,38.63],[-27.3,38.66],[-27.39,38.77],[-27.26,38.8],[-27.04,38.74]],[[-31.14,39.48],[-31.18,39.36],[-31.28,39.39],[-31.26,39.5],[-31.14,39.48]],[[-59.79,43.94],[-60.04,43.91],[-60.12,43.95],[-59.73,44.0],[-59.79,43.94]],[[-66.9,44.63],[-66.84,44.76],[-66.75,44.79],[-66.76,44.68],[-66.9,44.63]],[[-60.91,45.57],[-61.0,45.48],[-61.08,45.56],[-60.91,45.57]],[[-60.97,45.84],[-61.09,45.75],[-61.06,45.7],[-60.7,45.77],[-60.46,45.97],[-60.73,45.96],[-60.57,46.06],[-60.5,46.2],[-60.3,46.31],[-60.23,46.2],[-59.87,46.16],[-59.93,46.02],[-59.83,45.97],[-60.39,45.65],[-60.67,45.59],[-61.28,45.57],[-61.45,45.72],[-61.5,45.94],[-61.41,46.17],[-61.24,46.3],[-60.87,46.8],[-60.57,47.0],[-60.41,47.0],[-60.33,46.74],[-60.49,46.27],[-60.58,46.17],[-61.11,45.94],[-60.87,45.98],[-61.04,45.88],[-60.97,45.84]],[[-63.68,46.56],[-63.13,46.42],[-62.16,46.49],[-62.02,46.42],[-62.53,46.2],[-62.54,46.03],[-62.48,46.0],[-62.8,45.97],[-62.9,46.07],[-63.02,46.07],[-62.89,46.12],[-63.06,46.22],[-62.98,46.32],[-63.27,46.2],[-63.15,46.19],[-63.21,46.16],[-63.57,46.21],[-63.73,46.29],[-63.8,46.37],[-63.76,46.4],[-64.11,46.43],[-64.14,46.6],[-64.39,46.64],[-64.4,46.69],[-63.99,47.06],[-63.98,46.91],[-64.09,46.78],[-63.88,46.61],[-63.91,46.51],[-63.78,46.45],[-63.68,46.56]],[[-56.38,47.09],[-56.29,47.07],[-56.31,46.95],[-56.26,46.86],[-56.35,46.8],[-56.38,47.09]],[[-61.92,47.43],[-61.55,47.63],[-61.4,47.64],[-61.68,47.5],[-61.91,47.28],[-61.77,47.26],[-62.01,47.23],[-61.92,47.43]],[[-54.33,47.41],[-54.13,47.65],[-54.23,47.44],[-54.33,47.41]],[[-64.66,47.86],[-64.51,47.89],[-64.53,47.81],[-64.68,47.75],[-64.66,47.86]],[[-56.03,51.33],[-56.0,51.2],[-55.82,51.19],[-55.8,51.03],[-56.45,50.38],[-56.48,50.27],[-56.73,50.01],[-56.85,49.77],[-56.82,49.61],[-56.18,50.11],[-56.12,50.06],[-56.16,49.94],[-55.93,50.02],[-55.76,49.96],[-55.5,49.98],[-56.14,49.62],[-55.87,49.67],[-55.89,49.58],[-56.09,49.45],[-55.82,49.52],[-55.68,49.43],[-55.38,49.49],[-55.34,49.37],[-55.28,49.41],[-55.28,49.51],[-55.23,49.51],[-55.2,49.41],[-55.35,49.08],[-55.18,49.24],[-55.03,49.31],[-54.98,49.27],[-54.5,49.53],[-54.45,49.33],[-54.32,49.42],[-53.96,49.44],[-53.62,49.32],[-53.57,49.14],[-53.9,48.89],[-54.16,48.79],[-53.85,48.81],[-53.97,48.71],[-53.71,48.66],[-53.79,48.53],[-54.11,48.39],[-53.03,48.63],[-53.04,48.52],[-53.14,48.4],[-53.61,48.21],[-53.57,48.09],[-53.87,48.02],[-53.64,48.01],[-53.86,47.79],[-53.77,47.65],[-53.67,47.65],[-53.5,47.74],[-53.28,48.0],[-52.92,48.15],[-52.87,48.11],[-53.15,47.73],[-53.17,47.51],[-53.12,47.46],[-52.95,47.55],[-52.78,47.77],[-52.71,47.75],[-52.65,47.55],[-52.91,47.1],[-52.89,46.97],[-53.07,46.68],[-53.17,46.65],[-53.32,46.72],[-53.59,46.64],[-53.6,47.15],[-54.01,46.84],[-54.17,46.88],[-53.85,47.44],[-53.99,47.76],[-54.19,47.86],[-54.49,47.4],[-54.56,47.38],[-54.47,47.55],[-54.65,47.41],[-54.86,47.39],[-55.32,46.91],[-55.79,46.87],[-55.95,46.93],[-55.92,47.02],[-55.49,47.16],[-55.19,47.45],[-54.87,47.57],[-54.78,47.66],[-54.95,47.62],[-55.37,47.66],[-55.43,47.5],[-55.58,47.47],[-55.86,47.53],[-56.13,47.5],[-55.87,47.59],[-55.86,47.82],[-56.12,47.79],[-56.26,47.66],[-56.77,47.56],[-58.33,47.68],[-58.34,47.73],[-58.94,47.58],[-59.26,47.63],[-59.34,47.93],[-58.6,48.41],[-58.33,48.52],[-59.17,48.56],[-58.84,48.75],[-58.91,48.65],[-58.72,48.6],[-58.4,49.08],[-57.99,48.99],[-58.1,49.08],[-57.98,49.23],[-58.19,49.26],[-58.21,49.39],[-58.02,49.54],[-57.79,49.49],[-57.93,49.7],[-57.43,50.51],[-57.33,50.61],[-57.18,50.61],[-57.3,50.7],[-57.05,50.86],[-57.04,51.01],[-56.83,51.13],[-56.68,51.33],[-56.52,51.4],[-56.03,51.57],[-55.69,51.47],[-55.67,51.58],[-55.45,51.56],[-55.58,51.39],[-56.03,51.33]],[[-63.78,49.6],[-64.49,49.89],[-64.13,49.94],[-63.09,49.77],[-62.04,49.39],[-61.82,49.28],[-61.7,49.14],[-62.22,49.08],[-62.8,49.17],[-63.57,49.4],[-63.78,49.6]],[[-54.86,49.58],[-54.73,49.56],[-54.54,49.62],[-54.79,49.5],[-54.86,49.58]],[[-54.28,49.71],[-54.09,49.74],[-53.98,49.66],[-54.27,49.59],[-54.28,49.71]],[[-55.47,50.8],[-55.54,50.72],[-55.63,50.72],[-55.6,50.78],[-55.47,50.8]],[[-55.36,51.89],[-55.4,51.94],[-55.27,52.0],[-55.29,51.93],[-55.36,51.89]],[[-61.16,56.12],[-60.96,56.08],[-60.98,56.02],[-61.19,56.05],[-61.16,56.12]],[[-62.01,57.55],[-61.66,57.52],[-61.64,57.42],[-61.8,57.42],[-62.01,57.55]],[[-15.43,28.15],[-15.39,28.0],[-15.8,28.0],[-15.68,28.15],[-15.43,28.15]],[[-17.1,28.11],[-17.23,28.01],[-17.32,28.12],[-17.26,28.2],[-17.1,28.11]],[[-16.91,28.34],[-16.56,28.4],[-16.32,28.56],[-16.12,28.58],[-16.33,28.38],[-16.42,28.15],[-16.54,28.03],[-16.66,28.01],[-16.79,28.15],[-16.91,28.34]],[[-14.23,28.22],[-13.95,28.74],[-13.83,28.69],[-13.93,28.25],[-14.2,28.17],[-14.33,28.06],[-14.49,28.1],[-14.23,28.22]],[[-13.46,29.24],[-13.42,29.2],[-13.48,29.01],[-13.78,28.85],[-13.86,28.87],[-13.79,29.06],[-13.54,29.14],[-13.46,29.24]],[[-10.49,29.06],[-9.67,30.11],[-9.65,30.45],[-9.88,30.72],[-9.81,31.42],[-9.67,31.71],[-9.35,32.09],[-9.25,32.57],[-8.51,33.25],[-6.9,33.97],[-6.35,34.78],[-5.92,35.79],[-5.4,35.93],[-5.28,35.9],[-5.34,35.75],[-5.25,35.61],[-4.84,35.28],[-4.63,35.21],[-4.33,35.16],[-3.69,35.28],[-3.39,35.21],[-3.21,35.24],[-2.97,35.41],[-2.84,35.13],[-2.02,35.09],[-1.67,35.18],[-1.09,35.58],[-0.43,35.86],[-0.19,35.82],[0.0,35.87],[0.0,28.0],[-12.57,28.0],[-11.99,28.13],[-11.55,28.31],[-11.08,28.71],[-10.49,29.06]],[[-16.84,32.65],[-17.23,32.77],[-17.19,32.87],[-16.69,32.76],[-16.84,32.65]],[[0.0,38.88],[0.0,38.62],[-0.38,38.44],[-0.65,38.15],[-0.82,37.71],[-0.72,37.63],[-1.33,37.56],[-1.64,37.39],[-2.11,36.78],[-2.19,36.75],[-2.45,36.83],[-2.79,36.71],[-3.15,36.76],[-3.43,36.71],[-3.83,36.76],[-4.37,36.72],[-4.67,36.51],[-5.17,36.42],[-5.36,36.13],[-5.44,36.15],[-5.46,36.07],[-5.63,36.03],[-6.04,36.19],[-6.23,36.43],[-6.27,36.6],[-6.38,36.64],[-6.41,36.73],[-6.22,36.91],[-6.4,36.83],[-6.49,36.95],[-6.88,37.19],[-6.86,37.28],[-6.97,37.2],[-7.49,37.17],[-7.83,37.01],[-8.6,37.12],[-9.0,37.03],[-8.81,37.43],[-8.79,37.73],[-8.88,37.96],[-8.8,38.18],[-8.88,38.45],[-8.67,38.42],[-8.8,38.52],[-9.21,38.45],[-9.25,38.66],[-9.02,38.75],[-8.94,39.0],[-8.79,39.08],[-8.95,39.02],[-9.14,38.74],[-9.47,38.73],[-9.37,39.34],[-9.15,39.54],[-8.84,40.12],[-8.87,40.26],[-8.68,40.75],[-8.66,41.03],[-8.81,41.56],[-8.76,41.7],[-8.89,41.76],[-8.78,41.94],[-8.88,41.95],[-8.89,42.11],[-8.69,42.27],[-8.82,42.29],[-8.73,42.41],[-8.81,42.47],[-8.81,42.64],[-9.03,42.59],[-8.93,42.8],[-9.04,42.81],[-9.24,42.98],[-9.18,43.17],[-8.87,43.33],[-8.67,43.32],[-8.36,43.4],[-8.25,43.44],[-8.26,43.58],[-7.7,43.76],[-7.06,43.55],[-5.85,43.65],[-4.52,43.42],[-3.6,43.52],[-3.05,43.37],[-2.88,43.45],[-2.2,43.32],[-1.63,43.44],[-1.48,43.56],[-1.25,44.56],[-1.08,44.69],[-1.15,44.76],[-1.25,44.67],[-1.08,45.53],[-0.83,45.38],[-0.69,45.09],[-0.55,45.0],[-0.64,45.09],[-0.79,45.47],[-1.2,45.71],[-1.21,45.77],[-1.03,45.74],[-1.15,46.31],[-1.79,46.51],[-2.09,46.87],[-2.02,47.04],[-2.2,47.16],[-2.15,47.22],[-2.03,47.27],[-1.74,47.22],[-1.98,47.31],[-2.5,47.31],[-2.53,47.38],[-2.43,47.47],[-2.77,47.51],[-2.73,47.6],[-2.79,47.63],[-2.96,47.6],[-3.16,47.69],[-3.9,47.84],[-4.31,47.82],[-4.43,47.97],[-4.68,48.04],[-4.33,48.17],[-4.58,48.29],[-4.24,48.3],[-4.39,48.37],[-4.72,48.36],[-4.76,48.45],[-4.72,48.54],[-4.53,48.62],[-3.71,48.71],[-3.23,48.84],[-3.0,48.79],[-2.69,48.54],[-2.45,48.65],[-2.08,48.65],[-2.0,48.58],[-1.91,48.7],[-1.82,48.63],[-1.38,48.65],[-1.57,48.81],[-1.58,49.2],[-1.81,49.49],[-1.86,49.68],[-1.26,49.68],[-1.23,49.49],[-1.14,49.39],[-0.16,49.3],[0.0,49.34],[0.0,39.96],[-0.33,39.52],[-0.33,39.42],[-0.2,39.06],[0.0,38.88]],[[-1.18,45.9],[-1.21,45.82],[-1.39,46.05],[-1.29,46.0],[-1.18,45.9]],[[-2.02,49.23],[-2.01,49.18],[-2.24,49.18],[-2.22,49.27],[-2.02,49.23]],[[-1.56,50.67],[-1.31,50.77],[-1.07,50.69],[-1.25,50.59],[-1.56,50.67]],[[-4.47,53.18],[-4.57,53.39],[-4.32,53.42],[-4.15,53.3],[-4.05,53.31],[-4.37,53.13],[-4.47,53.18]],[[-6.95,55.18],[-6.13,55.22],[-5.72,54.82],[-5.71,54.76],[-5.88,54.64],[-5.58,54.66],[-5.47,54.5],[-5.48,54.44],[-5.67,54.55],[-5.66,54.38],[-5.56,54.37],[-5.61,54.27],[-5.83,54.24],[-6.02,54.05],[-6.22,54.09],[-6.16,54.02],[-6.35,53.99],[-6.14,53.58],[-6.15,53.37],[-6.03,52.93],[-6.17,52.74],[-6.22,52.54],[-6.46,52.35],[-6.32,52.25],[-6.89,52.16],[-6.97,52.25],[-7.0,52.17],[-7.53,52.1],[-7.62,51.99],[-8.06,51.83],[-8.41,51.89],[-8.34,51.79],[-8.41,51.71],[-9.3,51.5],[-9.84,51.48],[-9.52,51.68],[-9.58,51.69],[-10.12,51.6],[-9.6,51.87],[-10.08,51.77],[-10.34,51.8],[-10.38,51.87],[-9.91,52.12],[-10.39,52.13],[-10.36,52.21],[-10.13,52.28],[-9.77,52.25],[-9.91,52.4],[-9.63,52.55],[-8.78,52.68],[-8.99,52.76],[-9.18,52.63],[-9.56,52.65],[-9.92,52.57],[-9.46,52.82],[-9.39,52.9],[-9.46,52.95],[-9.3,53.1],[-8.93,53.21],[-9.51,53.24],[-9.63,53.33],[-9.88,53.34],[-9.8,53.39],[-10.09,53.41],[-10.05,53.48],[-10.12,53.55],[-9.72,53.6],[-9.91,53.66],[-9.9,53.73],[-9.58,53.81],[-9.58,53.88],[-9.91,53.86],[-9.86,54.1],[-9.93,54.08],[-9.98,54.19],[-10.09,54.16],[-10.06,54.26],[-9.56,54.31],[-9.32,54.3],[-9.15,54.21],[-9.0,54.29],[-8.55,54.24],[-8.62,54.35],[-8.23,54.51],[-8.13,54.64],[-8.46,54.61],[-8.76,54.68],[-8.38,54.89],[-8.39,55.02],[-8.27,55.15],[-7.75,55.19],[-7.76,55.25],[-7.67,55.26],[-7.56,55.12],[-7.66,54.97],[-7.48,55.05],[-7.52,55.25],[-7.3,55.3],[-7.37,55.36],[-6.96,55.24],[-7.17,55.14],[-7.22,55.09],[-7.18,55.06],[-7.03,55.08],[-6.95,55.18]],[[-10.0,54.0],[-9.95,53.88],[-10.06,53.96],[-10.27,53.98],[-10.0,54.0]],[[-4.13,57.58],[-3.4,57.71],[-2.07,57.7],[-1.87,57.61],[-1.78,57.49],[-2.02,57.26],[-2.26,56.86],[-2.59,56.56],[-3.31,56.36],[-2.89,56.4],[-2.65,56.32],[-2.67,56.25],[-3.36,56.03],[-3.79,56.1],[-3.61,56.02],[-3.05,55.95],[-2.6,56.03],[-2.15,55.9],[-1.66,55.57],[-1.23,54.7],[-0.67,54.5],[-0.08,54.12],[-0.21,54.02],[0.0,53.75],[0.0,53.64],[-0.27,53.74],[-0.66,53.72],[-0.29,53.69],[0.0,53.54],[0.0,50.79],[-0.79,50.77],[-1.42,50.9],[-1.33,50.82],[-1.6,50.73],[-2.03,50.73],[-1.96,50.63],[-2.04,50.6],[-2.43,50.6],[-3.0,50.72],[-3.4,50.63],[-3.68,50.24],[-3.79,50.23],[-4.19,50.39],[-4.73,50.29],[-5.01,50.16],[-5.12,50.04],[-5.43,50.1],[-5.66,50.08],[-5.57,50.2],[-5.34,50.25],[-4.89,50.53],[-4.58,50.78],[-4.52,50.98],[-4.3,51.03],[-4.19,51.19],[-3.14,51.21],[-2.43,51.74],[-3.29,51.39],[-3.56,51.41],[-3.89,51.59],[-4.23,51.57],[-4.09,51.66],[-4.39,51.74],[-4.6,51.74],[-4.9,51.63],[-5.12,51.71],[-5.26,51.88],[-5.09,52.0],[-4.38,52.2],[-4.15,52.33],[-3.98,52.54],[-4.08,52.61],[-4.04,52.7],[-4.12,52.82],[-4.1,52.92],[-4.68,52.81],[-4.27,53.14],[-3.76,53.31],[-3.33,53.35],[-3.1,53.26],[-3.17,53.39],[-3.06,53.43],[-2.92,53.31],[-2.75,53.31],[-2.91,53.35],[-3.06,53.51],[-2.93,53.73],[-3.03,53.77],[-3.05,53.84],[-2.9,53.96],[-2.87,54.18],[-3.17,54.13],[-3.57,54.47],[-3.59,54.56],[-3.46,54.77],[-3.27,54.91],[-3.04,54.95],[-3.55,54.95],[-3.96,54.78],[-4.25,54.85],[-4.52,54.76],[-4.82,54.85],[-4.91,54.69],[-5.14,54.86],[-5.17,54.99],[-5.06,54.99],[-4.68,55.5],[-4.89,55.7],[-4.83,55.93],[-4.58,55.94],[-4.84,56.05],[-4.8,56.16],[-4.93,56.03],[-5.21,55.89],[-5.22,56.07],[-5.0,56.23],[-5.38,56.02],[-5.39,55.77],[-5.56,55.39],[-5.65,55.33],[-5.77,55.36],[-5.68,55.62],[-5.5,55.8],[-5.62,55.81],[-5.53,56.25],[-5.19,56.76],[-5.65,56.53],[-5.86,56.56],[-5.97,56.69],[-6.13,56.71],[-5.73,56.85],[-5.86,56.9],[-5.59,57.1],[-5.56,57.23],[-5.82,57.44],[-5.58,57.55],[-5.74,57.64],[-5.67,57.82],[-5.61,57.88],[-5.16,57.88],[-5.32,58.0],[-3.9,58.0],[-3.99,57.96],[-4.04,57.85],[-3.86,57.82],[-4.13,57.58]],[[-4.51,54.38],[-4.38,54.39],[-4.34,54.27],[-4.61,54.06],[-4.79,54.07],[-4.51,54.38]],[[-5.32,55.71],[-5.16,55.67],[-5.11,55.45],[-5.33,55.48],[-5.39,55.62],[-5.32,55.71]],[[-6.31,55.62],[-6.29,55.77],[-6.49,55.7],[-6.46,55.81],[-6.13,55.93],[-6.06,55.7],[-6.31,55.62]],[[-5.91,55.97],[-5.97,55.99],[-5.94,56.05],[-5.73,56.12],[-5.97,55.81],[-6.06,55.82],[-6.04,55.93],[-5.91,55.97]],[[-6.32,56.57],[-6.1,56.65],[-5.76,56.49],[-5.78,56.34],[-6.31,56.29],[-6.18,56.36],[-6.14,56.49],[-6.32,56.57]],[[-6.66,56.58],[-6.57,56.66],[-6.48,56.67],[-6.61,56.59],[-6.66,56.58]],[[-6.26,56.99],[-6.35,56.95],[-6.43,57.02],[-6.32,57.05],[-6.26,56.99]],[[-7.3,57.38],[-7.25,57.13],[-7.29,57.11],[-7.38,57.13],[-7.42,57.23],[-7.41,57.38],[-7.3,57.38]],[[-6.14,57.31],[-5.67,57.23],[-5.99,57.04],[-6.03,57.2],[-6.32,57.2],[-6.44,57.33],[-6.68,57.36],[-6.76,57.44],[-6.58,57.51],[-6.62,57.56],[-6.38,57.6],[-6.31,57.67],[-6.17,57.59],[-6.14,57.31]],[[-7.51,57.6],[-7.21,57.68],[-7.09,57.63],[-7.18,57.53],[-7.32,57.53],[-7.51,57.6]],[[-7.01,57.76],[-7.08,57.81],[-6.86,57.92],[-7.05,58.0],[-6.47,58.0],[-7.01,57.76]]];
+const rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
+const vec = (lat, lon) => [Math.cos(rad(lat)) * Math.cos(rad(lon)), Math.cos(rad(lat)) * Math.sin(rad(lon)), Math.sin(rad(lat))];
+const ll = v => [deg(Math.atan2(v[2], Math.hypot(v[0], v[1]))), deg(Math.atan2(v[1], v[0]))];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = a => { const n = Math.hypot(...a); return [a[0] / n, a[1] / n, a[2] / n]; };
+const gcdist = (a, b) => R * Math.atan2(Math.hypot(...cross(a, b)), dot(a, b));
+const VA = vec(JFK.lat, JFK.lon), VB = vec(LIS.lat, LIS.lon), NRM = norm(cross(VA, VB)), BP = cross(NRM, VA);
+const D = gcdist(VA, VB);                                  // 5405 km
+const onPath = s => { const a = s / R; return [Math.cos(a) * VA[0] + Math.sin(a) * BP[0], Math.cos(a) * VA[1] + Math.sin(a) * BP[1], Math.cos(a) * VA[2] + Math.sin(a) * BP[2]]; };
+
+// ---------------------------------------------------------------- the true flight: speed and altitude as functions of the distance flown s
+const smoother = x => x <= 0 ? 0 : x >= 1 ? 1 : x * x * x * (x * (6 * x - 15) + 10);
+function speedAt(s) {      // ground speed (km/h): takeoff 300, cruise 880 ± 60 (changing winds), touchdown 250
+  const vc = 880 + 60 * Math.sin(2 * Math.PI * s / 1500 + 0.6), w1 = smoother(s / 300), w2 = smoother((D - s) / 260);
+  return vc + (300 - vc) * (1 - w1) + (250 - vc) * (1 - w2);
+}
+const STEP = { s: 3300, len: 30 };   // step climb FL350 → FL370 over the ocean
+function altAt(s) {        // altitude (ft)
+  let h = s < 200 ? 35000 * (1 - (1 - s / 200) ** 2) : 35000;
+  h += 2000 * smoother((s - STEP.s) / STEP.len);
+  return h * smoother((D - s) / 220);
+}
+const DS = 0.25, TS = [0];          // t(s) = ∫ ds / v(s), trapezoid rule on a 0.25 km grid (hours)
+for (let k = 1; k * DS <= D + 1e-9; k++) TS.push(TS[k - 1] + DS * 0.5 * (1 / speedAt((k - 1) * DS) + 1 / speedAt(k * DS)));
+const T = TS[TS.length - 1] + (D - (TS.length - 1) * DS) / speedAt(D);   // flight time (h)
+function sOfT(t) {         // invert t(s)
+  if (t <= 0) return 0; if (t >= TS[TS.length - 1]) return Math.min(D, (TS.length - 1) * DS + (t - TS[TS.length - 1]) * speedAt(D));
+  let lo = 0, hi = TS.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (TS[m] <= t) lo = m; else hi = m; }
+  return (lo + (t - TS[lo]) / (TS[hi] - TS[lo])) * DS;
+}
+const tOfS = s => { const k = Math.min(TS.length - 2, Math.floor(s / DS)); return TS[k] + (s / DS - k) * (TS[k + 1] - TS[k]); };
+const T_EXIT = tOfS(COVER.exit), T_ENTER = tOfS(COVER.enter);
+function truth(t) { const s = sOfT(t), v = onPath(s), [lat, lon] = ll(v); return { s, v, lat, lon, alt: altAt(s), gs: speedAt(s) }; }
+
+// ---------------------------------------------------------------- methods
+const METHODS = [
+  { id: "hold", name: "Last report (hold)", color: "--m-hold", alt: "held",
+    eq: "p(t) = p<sub>i</sub> for t<sub>i</sub> ≤ t &lt; t<sub>i+1</sub>: the last report is shown until the next one arrives (piecewise constant)" },
+  { id: "lin", name: "Linear in lat/lon", color: "--m-lin", alt: "linear",
+    eq: "φ(t) = φ<sub>i</sub> + τ (φ<sub>i+1</sub> − φ<sub>i</sub>), λ(t) and h(t) the same way, τ = (t − t<sub>i</sub>)/(t<sub>i+1</sub> − t<sub>i</sub>): a straight segment on the lat/lon map" },
+  { id: "gc", name: "Great circle (slerp)", color: "--m-gc", alt: "linear",
+    eq: "p(t) = [sin((1 − τ)θ<sub>i</sub>) p<sub>i</sub> + sin(τθ<sub>i</sub>) p<sub>i+1</sub>] / sin θ<sub>i</sub>, p = unit vector from the Earth's centre, θ<sub>i</sub> = angle between p<sub>i</sub> and p<sub>i+1</sub>: constant speed along the shortest arc; h(t) linear" },
+  { id: "spline", name: "Cubic spline in lat/lon", color: "--m-spline", alt: "spline",
+    eq: "φ(t), λ(t), h(t): natural cubic splines through (t<sub>i</sub>, φ<sub>i</sub>), (t<sub>i</sub>, λ<sub>i</sub>), (t<sub>i</sub>, h<sub>i</sub>); C², one tridiagonal system per coordinate" },
+  { id: "pchip", name: "PCHIP in lat/lon", color: "--m-pchip", alt: "PCHIP",
+    eq: "φ(t), λ(t), h(t): piecewise cubic Hermite with slopes from weighted harmonic means of neighbouring slopes (Fritsch–Butland); C¹, no overshoot between monotone data" },
+  { id: "xyz", name: "Cubic spline in x, y, z", color: "--m-xyz", alt: "spline",
+    eq: "p(t) = s(t) / ‖s(t)‖, where s(t) = natural cubic splines through the unit vectors p<sub>i</sub> = (x<sub>i</sub>, y<sub>i</sub>, z<sub>i</sub>) from the Earth's centre; h(t) by a cubic spline" },
+];
+const LAND = [0.5, 0.75, 1, 2, 3, 5, 7, 10], OCEAN = [10, 15, 20, 30, 40, 60, 90, 120, Infinity], NOISE = [0, 0.05, 0.1, 0.2, 0.3, 0.5, 1, 2];   // minutes, minutes, km
+
+// ---------------------------------------------------------------- scenarios
+const SCEN = {
+  track: { label: "Typical flight", on: ["lin", "gc", "spline", "pchip"], land: 2, ocean: 4, jit: 0.5, noise: 0,
+    qty: "lat", err: "pos", zoom: "all", t: 3.4, focus: "gc",
+    note: "Near land the aircraft is seen every minute or so. Out of range of ground stations (more than 400 km from land, shaded) it reports its position only every 30–40 minutes. Resampling onto an equally spaced time grid fills the gaps by interpolation." },
+  gap: { label: "Lost contact over the Atlantic", on: ["lin", "gc", "spline", "xyz"], land: 2, ocean: 8, jit: 0.5, noise: 0,
+    qty: "lat", err: "pos", zoom: "600", t: 4.0, focus: "gc",
+    note: "No reports at all between the last radar contact off Newfoundland and the first one west of Portugal: one gap of about 3 hours and 2,900 km." },
+  altitude: { label: "Step climb between sparse reports", on: ["lin", "spline", "pchip"], land: 2, ocean: 3, jit: 0.5, noise: 0,
+    qty: "alt", err: "alt", zoom: "600", t: 4.1, focus: "pchip",
+    note: "Over the ocean the aircraft climbs from 35,000 to 37,000 ft in about 2 minutes. The reports, every 30 minutes or so, see only a flat level, a step, and another flat level." },
+  noise: { label: "Noisy reports", on: ["lin", "spline", "pchip"], land: 0, ocean: 0, jit: 0.5, noise: 4, dt: "1",
+    qty: "gs", err: "pos", zoom: "120", t: 1.0, focus: "spline",
+    note: "Reports every 30 s, each with a position error of σ = 0.3 km (as from a radar). Interpolation passes through every noisy report; the ground speed is computed from the resampled track by central differences." },
+};
+
+// ---------------------------------------------------------------- state
+const $ = id => document.getElementById(id);
+const S = { scen: "track", seed: 1, t: 0, playing: false, last: 0, rep: null, f: {}, fine: null, grid: null, stats: {} };
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const fmt = (v, d = 3) => !isFinite(v) ? "∞" : (Math.abs(v) >= 1e5 || (Math.abs(v) < 1e-3 && v !== 0)) ? v.toExponential(1) : v.toPrecision(d);
+const fkm = v => v < 0.01 ? (v * 1000).toFixed(v < 0.001 ? 2 : 1) + " m" : v < 10 ? v.toFixed(2) + " km" : v < 1000 ? v.toFixed(1) + " km" : Math.round(v).toLocaleString("en-US") + " km";
+const fft = v => Math.round(v).toLocaleString("en-US") + " ft";
+const hm = (h, sec) => { const x = Math.round(h * 3600 / (sec ? 1 : 60)) * (sec ? 1 : 60), hh = Math.floor(x / 3600), mm = Math.floor(x / 60) % 60, ss = x % 60, p = v => (v < 10 ? "0" : "") + v;
+  return `${hh}:${p(mm)}` + (sec ? `:${p(ss)}` : ""); };
+const fmin = m => m < 1 ? `${Math.round(m * 60)} s` : `${m} min`;
+const selected = () => METHODS.filter(m => $("m_" + m.id).checked);
+const zoomWin = () => { const z = $("zoom").value; return z === "all" ? null : { km: +z, min: { 600: 45, 120: 10, 25: 2 }[z] }; };
+
+// ---------------------------------------------------------------- random numbers (seeded, so every number in "Try this" can be reproduced)
+function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+
+// ---------------------------------------------------------------- position reports
+function makeReports() {
+  const r = rng(S.seed * 7919 + 13), J = +$("jit").value, dl = LAND[+$("land").value] / 60, doc = OCEAN[+$("ocean").value] / 60, sig = NOISE[+$("noise").value];
+  const gauss = () => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r());
+  const step = d => d * (1 + J * (2 * r() - 1));
+  const times = [0];
+  for (let t = step(dl); t < T_EXIT; t += step(dl)) times.push(t);                 // radar / ADS-B ground stations
+  if (isFinite(doc)) for (let t = T_EXIT + step(doc); t < T_ENTER; t += step(doc)) times.push(t);   // oceanic position reports
+  for (let t = T_ENTER + r() * dl; t < T - 0.25 * dl; t += step(dl)) times.push(t);
+  times.push(T);
+  const rep = { t: [], lat: [], lon: [], alt: [], v: [] };
+  for (const t of times) {
+    if (rep.t.length && t - rep.t[rep.t.length - 1] < 2 / 3600) continue;
+    const tr = truth(t); let v = tr.v;
+    if (sig > 0) {     // position error: σ km east and σ km north
+      const lam = rad(tr.lon), phi = rad(tr.lat), e = [-Math.sin(lam), Math.cos(lam), 0], n = [-Math.sin(phi) * Math.cos(lam), -Math.sin(phi) * Math.sin(lam), Math.cos(phi)];
+      const ge = sig * gauss() / R, gn = sig * gauss() / R; v = norm([v[0] + ge * e[0] + gn * n[0], v[1] + ge * e[1] + gn * n[1], v[2] + ge * e[2] + gn * n[2]]);
+    }
+    const [lat, lon] = ll(v); rep.t.push(t); rep.lat.push(lat); rep.lon.push(lon); rep.alt.push(tr.alt); rep.v.push(v);
+  }
+  return rep;
+}
+
+// ---------------------------------------------------------------- 1-D interpolants (as in curves_explorer.html)
+function seg(u, t) { let lo = 0, hi = u.length - 2; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (u[m] <= t) lo = m; else hi = m - 1; } return lo; }
+function makeLinear(u, y) { return t => { const k = seg(u, t); return y[k] + (y[k + 1] - y[k]) * (t - u[k]) / (u[k + 1] - u[k]); }; }
+function makeSpline(u, y) {      // natural cubic spline: second derivatives M_i from a tridiagonal system, M_0 = M_n = 0
+  const n = u.length - 1, h = [...Array(n)].map((_, i) => u[i + 1] - u[i]), M = new Array(n + 1).fill(0);
+  if (n >= 2) {
+    const a = [], b = [], c = [], d = [];
+    for (let i = 1; i < n; i++) { a.push(h[i - 1]); b.push(2 * (h[i - 1] + h[i])); c.push(h[i]); d.push(6 * ((y[i + 1] - y[i]) / h[i] - (y[i] - y[i - 1]) / h[i - 1])); }
+    const m = b.length;
+    for (let i = 1; i < m; i++) { const w = a[i] / b[i - 1]; b[i] -= w * c[i - 1]; d[i] -= w * d[i - 1]; }
+    const x = new Array(m); x[m - 1] = d[m - 1] / b[m - 1]; for (let i = m - 2; i >= 0; i--) x[i] = (d[i] - c[i] * x[i + 1]) / b[i];
+    for (let i = 1; i < n; i++) M[i] = x[i - 1];
+  }
+  return t => { const k = seg(u, t), hk = h[k], A = (u[k + 1] - t) / hk, B = (t - u[k]) / hk;
+    return A * y[k] + B * y[k + 1] + ((A ** 3 - A) * M[k] + (B ** 3 - B) * M[k + 1]) * hk * hk / 6; };
+}
+function pchipSlopes(u, y) {     // as scipy.interpolate.PchipInterpolator (Fritsch–Butland weighted harmonic mean, shape-preserving ends)
+  const n = u.length - 1, h = [], del = [];
+  for (let k = 0; k < n; k++) { h.push(u[k + 1] - u[k]); del.push((y[k + 1] - y[k]) / h[k]); }
+  const d = new Array(n + 1).fill(0);
+  if (n === 1) { d[0] = d[1] = del[0]; return d; }
+  for (let k = 1; k < n; k++) {
+    if (del[k - 1] * del[k] <= 0) continue;
+    const w1 = 2 * h[k] + h[k - 1], w2 = h[k] + 2 * h[k - 1];
+    d[k] = (w1 + w2) / (w1 / del[k - 1] + w2 / del[k]);
+  }
+  const end = (h0, h1, m0, m1) => { let e = ((2 * h0 + h1) * m0 - h0 * m1) / (h0 + h1);
+    if (Math.sign(e) !== Math.sign(m0)) e = 0; else if (Math.sign(m0) !== Math.sign(m1) && Math.abs(e) > 3 * Math.abs(m0)) e = 3 * m0; return e; };
+  d[0] = end(h[0], h[1], del[0], del[1]); d[n] = end(h[n - 1], h[n - 2], del[n - 1], del[n - 2]);
+  return d;
+}
+function makePchip(u, y) { const d = pchipSlopes(u, y);
+  return t => { const k = seg(u, t), hk = u[k + 1] - u[k], s = (t - u[k]) / hk, s2 = s * s, s3 = s2 * s;
+    return (2 * s3 - 3 * s2 + 1) * y[k] + (s3 - 2 * s2 + s) * hk * d[k] + (-2 * s3 + 3 * s2) * y[k + 1] + (s3 - s2) * hk * d[k + 1]; }; }
+
+// ---------------------------------------------------------------- the track p(t), h(t) of each method
+function build(id, rep) {
+  const u = rep.t, n = u.length - 1, clampT = t => Math.min(Math.max(t, 0), T);
+  const fromLL = (fa, fo, fh) => t => { t = clampT(t); const lat = fa(t), lon = fo(t); return { v: vec(lat, lon), lat, lon, alt: fh(t) }; };
+  if (id === "hold") return t => { t = clampT(t); const k = t >= u[n] ? n : seg(u, t); return { v: rep.v[k], lat: rep.lat[k], lon: rep.lon[k], alt: rep.alt[k] }; };
+  if (id === "lin") return fromLL(makeLinear(u, rep.lat), makeLinear(u, rep.lon), makeLinear(u, rep.alt));
+  if (id === "spline") return fromLL(makeSpline(u, rep.lat), makeSpline(u, rep.lon), makeSpline(u, rep.alt));
+  if (id === "pchip") return fromLL(makePchip(u, rep.lat), makePchip(u, rep.lon), makePchip(u, rep.alt));
+  if (id === "gc") { const fh = makeLinear(u, rep.alt);
+    return t => { t = clampT(t); const k = seg(u, t), tau = (t - u[k]) / (u[k + 1] - u[k]), a = rep.v[k], b = rep.v[k + 1];
+      const th = Math.atan2(Math.hypot(...cross(a, b)), dot(a, b));
+      const v = th < 1e-12 ? a : norm([0, 1, 2].map(i => (Math.sin((1 - tau) * th) * a[i] + Math.sin(tau * th) * b[i]) / Math.sin(th)));
+      const [lat, lon] = ll(v); return { v, lat, lon, alt: fh(t) }; }; }
+  if (id === "xyz") { const fx = makeSpline(u, rep.v.map(p => p[0])), fy = makeSpline(u, rep.v.map(p => p[1])), fz = makeSpline(u, rep.v.map(p => p[2])), fh = makeSpline(u, rep.alt);
+    return t => { t = clampT(t); const v = norm([fx(t), fy(t), fz(t)]), [lat, lon] = ll(v); return { v, lat, lon, alt: fh(t) }; }; }
+}
+function errors(p, tr) {   // position, cross-track (signed: + north of the path), along-track (+ ahead), altitude
+  const xt = R * Math.asin(Math.max(-1, Math.min(1, dot(p.v, NRM))));
+  const at = R * Math.atan2(dot(p.v, BP), dot(p.v, VA)) - tr.s;
+  return { pos: gcdist(p.v, tr.v), xt, at, alt: p.alt - tr.alt };
+}
+function sample(times) {   // truth and every method at the given times; ground speed by central differences
+  const tr = times.map(truth), out = { t: times, tr, m: {} };
+  for (const m of METHODS) {
+    const f = S.f[m.id]; if (!f) continue;
+    const P = times.map(f), E = P.map((p, k) => errors(p, tr[k])), n = times.length;
+    const gs = P.map((p, k) => { const a = P[Math.max(0, k - 1)], b = P[Math.min(n - 1, k + 1)], dt = times[Math.min(n - 1, k + 1)] - times[Math.max(0, k - 1)]; return gcdist(a.v, b.v) / dt; });
+    out.m[m.id] = { P, E, gs };
+  }
+  return out;
+}
+function rebuild(keepReports) {
+  if (!keepReports) S.rep = makeReports();
+  S.f = {}; for (const m of METHODS) S.f[m.id] = build(m.id, S.rep);
+  const fine = []; for (let t = 0; t < T; t += 10 / 3600) fine.push(t); fine.push(T);
+  S.fine = sample(fine);
+  regrid();
+}
+function regrid() {
+  const dt = +$("dt").value / 60, g = []; for (let k = 0; k * dt <= T + 1e-9; k++) g.push(k * dt);
+  S.grid = sample(g);
+  S.stats = {};
+  for (const m of METHODS) {
+    const G = S.grid.m[m.id]; if (!G) continue;
+    let mx = 0, ss = 0, xt = 0, al = 0, ov = 0, gs = 0;
+    G.E.forEach((e, k) => { mx = Math.max(mx, e.pos); ss += e.pos * e.pos; xt = Math.max(xt, Math.abs(e.xt)); al = Math.max(al, Math.abs(e.alt));
+      gs += (G.gs[k] - S.grid.tr[k].gs) ** 2;
+      const t = S.grid.t[k], u = S.rep.t, i = t >= u[u.length - 1] ? u.length - 2 : seg(u, t), h = G.P[k].alt, a = S.rep.alt[i], b = S.rep.alt[i + 1];   // outside the range of the two reports around t
+      ov = Math.max(ov, h - Math.max(a, b), Math.min(a, b) - h); });
+    S.stats[m.id] = { max: mx, rms: Math.sqrt(ss / G.E.length), xt, alt: al, ov, gs: Math.sqrt(gs / G.E.length) };
+  }
+  drawAll();
+}
+
+// ---------------------------------------------------------------- controls
+function buildControls() {
+  $("scen").innerHTML = Object.entries(SCEN).map(([k, s]) => `<option value="${k}">${s.label}</option>`).join("");
+  $("methods").innerHTML = METHODS.map(m => `<label class="chip" style="--chip: var(${m.color})"><input type="checkbox" id="m_${m.id}"><span class="sw"></span>${m.name}</label>`).join("");
+  $("focus").innerHTML = METHODS.map(m => `<option value="${m.id}">${m.name}</option>`).join("");
+  $("scen").addEventListener("change", e => { location.hash = e.target.value; loadScenario(e.target.value); });
+  for (const m of METHODS) $("m_" + m.id).addEventListener("change", drawAll);
+  for (const id of ["land", "ocean", "jit", "noise"]) $(id).addEventListener("input", () => { syncLabels(); rebuild(); });
+  $("reseed").addEventListener("click", () => { S.seed++; rebuild(); });
+  $("dt").addEventListener("change", regrid);
+  for (const id of ["focus", "qty", "errkind", "logy", "zoom", "showrep", "showgrid"]) $(id).addEventListener("change", drawAll);
+  $("tseek").max = (T * 60).toFixed(2);
+  $("tseek").addEventListener("input", e => { pause(); S.t = +e.target.value / 60; drawAll(); });
+  $("playbtn").addEventListener("click", () => S.playing ? pause() : play());
+  $("resetbtn").addEventListener("click", () => { pause(); S.t = 0; drawAll(); });
+  $("csvbtn").addEventListener("click", saveCSV);
+  for (const id of ["series", "err"]) {
+    const c = $(id); let down = false;
+    const go = e => { const r = c.getBoundingClientRect(), L = c._axis; if (!L) return; const x = (e.clientX - r.left) * (window.devicePixelRatio || 1);
+      S.t = Math.min(T, Math.max(0, L.t0 + (x - L.x0) / L.w * (L.t1 - L.t0))); pause(); drawAll(); };
+    c.addEventListener("pointerdown", e => { down = true; c.setPointerCapture(e.pointerId); go(e); });
+    c.addEventListener("pointermove", e => { if (down) go(e); });
+    c.addEventListener("pointerup", () => { down = false; });
+  }
+  $("map").addEventListener("pointermove", e => { const M = $("map")._proj; if (!M) return; const r = $("map").getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    const [lat, lon] = M.inv((e.clientX - r.left) * dpr, (e.clientY - r.top) * dpr);
+    $("cursor").textContent = `φ = ${lat.toFixed(M.fine ? 3 : 2)}°, λ = ${lon.toFixed(M.fine ? 3 : 2)}°`; });
+  window.addEventListener("keydown", e => { if (e.key === " " && !/INPUT|SELECT|BUTTON/.test(document.activeElement.tagName)) { e.preventDefault(); S.playing ? pause() : play(); } });
+}
+function syncLabels() {
+  $("landval").textContent = fmin(LAND[+$("land").value]);
+  const oc = OCEAN[+$("ocean").value]; $("oceanval").textContent = isFinite(oc) ? fmin(oc) : "none";
+  $("jitval").textContent = `±${Math.round(100 * +$("jit").value)}%`;
+  const sg = NOISE[+$("noise").value]; $("noiseval").textContent = sg === 0 ? "0" : sg < 1 ? `${sg * 1000} m` : `${sg} km`;
+}
+function loadScenario(key) {
+  const sc = SCEN[key]; S.scen = key; S.seed = 1; pause();
+  for (const m of METHODS) $("m_" + m.id).checked = sc.on.includes(m.id);
+  $("land").value = sc.land; $("ocean").value = sc.ocean; $("jit").value = sc.jit; $("noise").value = sc.noise;
+  $("qty").value = sc.qty; $("errkind").value = sc.err; $("zoom").value = sc.zoom; $("focus").value = sc.focus; $("dt").value = sc.dt || "1";
+  $("scen").value = key; $("scennote").textContent = sc.note;
+  S.t = sc.t; syncLabels(); rebuild();
+}
+function play() { if (S.t >= T) S.t = 0; S.playing = true; S.last = performance.now(); $("playbtn").textContent = "Pause"; requestAnimationFrame(frame); }
+function pause() { S.playing = false; $("playbtn").textContent = "Play"; }
+function frame(now) {
+  if (!S.playing) return;
+  const W = zoomWin(), rate = W ? W.min / 60 / 8 : T / 24;     // hours of flight per second of playback
+  S.t = Math.min(T, S.t + rate * (now - S.last) / 1000); S.last = now;
+  drawAll(); if (S.t >= T) pause(); else requestAnimationFrame(frame);
+}
+function saveCSV() {
+  const id = $("focus").value, G = S.grid; if (!G.m[id]) return;
+  const rows = ["t_min,lat_deg,lon_deg,alt_ft,ground_speed_kmh,true_lat_deg,true_lon_deg,position_error_km"];
+  G.t.forEach((t, k) => { const p = G.m[id].P[k], tr = G.tr[k];
+    rows.push([(t * 60).toFixed(2), p.lat.toFixed(5), p.lon.toFixed(5), p.alt.toFixed(0), G.m[id].gs[k].toFixed(1), tr.lat.toFixed(5), tr.lon.toFixed(5), G.m[id].E[k].pos.toFixed(4)].join(",")); });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([rows.join("\n") + "\n"], { type: "text/csv" }));
+  a.download = `flight_JFK_LIS_${id}_dt${$("dt").value}min.csv`; document.body.appendChild(a); a.click(); a.remove();
+}
+
+// ---------------------------------------------------------------- drawing helpers
+function fitCanvas(c) { const r = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } return dpr; }
+function niceStep(span, n) { const raw = span / n, p = 10 ** Math.floor(Math.log10(raw)), f = raw / p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; }
+function window_() { const W = zoomWin(); if (!W) return [0, T]; let a = S.t - W.min / 60, b = S.t + W.min / 60; if (a < 0) { b -= a; a = 0; } if (b > T) { a -= b - T; b = T; } return [Math.max(0, a), Math.min(T, b)]; }
+function plane(ctx, x, y, ang, size, fill, edge) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(ang); ctx.fillStyle = fill; ctx.strokeStyle = edge; ctx.lineWidth = size * 0.12;
+  ctx.beginPath(); ctx.moveTo(size, 0); ctx.lineTo(-0.6 * size, 0.62 * size); ctx.lineTo(-0.25 * size, 0); ctx.lineTo(-0.6 * size, -0.62 * size); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
+}
+
+// ---------------------------------------------------------------- drawing: the map
+function drawMap() {
+  const c = $("map"), dpr = fitCanvas(c), ctx = c.getContext("2d"), W = c.width, H = c.height, Z = zoomWin(), now = truth(S.t);
+  let lat0, lon0, kx;    // plate carrée centred at (lat0, lon0); x scaled by cos(lat0) so that shapes look right in the middle
+  if (!Z) { lat0 = 43; lon0 = -41.5; kx = Math.max(78 * Math.cos(rad(lat0)) * KM_PER_DEG / W, 24 * KM_PER_DEG / H); }   // fit 78° of longitude and 24° of latitude
+  else { lat0 = now.lat; lon0 = now.lon; kx = 2 * Z.km / W; }
+  const cl = Math.cos(rad(lat0)), X = lon => W / 2 + (lon - lon0) * cl * KM_PER_DEG / kx, Y = lat => H / 2 - (lat - lat0) * KM_PER_DEG / kx;
+  c._proj = { fine: !!Z, inv: (x, y) => [lat0 + (H / 2 - y) * kx / KM_PER_DEG, lon0 + (x - W / 2) * kx / (cl * KM_PER_DEG)] };
+  ctx.fillStyle = css("--sea"); ctx.fillRect(0, 0, W, H);
+  // graticule
+  const spanLon = W * kx / (cl * KM_PER_DEG), st = Z ? niceStep(spanLon, 6) : 5;
+  ctx.strokeStyle = css("--grid"); ctx.lineWidth = 1 * dpr; ctx.font = `${10 * dpr}px ${css("--mono")}`; ctx.fillStyle = css("--muted");
+  const [la1, lo1] = c._proj.inv(0, H), [la2, lo2] = c._proj.inv(W, 0), dec = st < 0.1 ? 2 : st < 1 ? 1 : 0;
+  const lstep = Math.max(1, Math.ceil(44 * dpr / (st * cl * KM_PER_DEG / kx)));    // label every lstep-th meridian, at least 44 px apart
+  for (let g = Math.ceil(lo1 / st) * st, j = 0; g <= lo2; g += st, j++) { const x = X(g); ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); if (Math.round(g / st) % lstep === 0) ctx.fillText(`${Math.abs(g).toFixed(dec)}°${g < 0 ? "W" : g > 0 ? "E" : ""}`, x + 3 * dpr, H - 4 * dpr); }
+  for (let g = Math.ceil(la1 / st) * st; g <= la2; g += st) { const y = Y(g); ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); ctx.fillText(`${g.toFixed(dec)}°N`, 3 * dpr, y - 3 * dpr); }
+  // land
+  ctx.fillStyle = css("--land"); ctx.strokeStyle = css("--coast"); ctx.lineWidth = 1 * dpr;
+  for (const poly of COAST) { ctx.beginPath(); poly.forEach((p, i) => i ? ctx.lineTo(X(p[0]), Y(p[1])) : ctx.moveTo(X(p[0]), Y(p[1]))); ctx.closePath(); ctx.fill(); ctx.stroke(); }
+  // places
+  ctx.fillStyle = css("--muted"); ctx.font = `${10.5 * dpr}px ${css("--body")}`;
+  if (!Z) for (const [nm, la, lo] of PLACES) { const x = X(lo), y = Y(la); ctx.beginPath(); ctx.arc(x, y, 2 * dpr, 0, 2 * Math.PI); ctx.fill(); ctx.fillText(nm, x + 5 * dpr, y + 4 * dpr); }
+  // true path, the part out of ground-station range drawn thicker and pale
+  const trPts = S.fine.tr;
+  ctx.lineCap = "round"; ctx.lineJoin = "round";
+  ctx.strokeStyle = css("--gapband"); ctx.lineWidth = (Z ? 18 : 12) * dpr; ctx.beginPath(); let started = false;
+  for (const p of trPts) { if (p.s < COVER.exit || p.s > COVER.enter) continue; started ? ctx.lineTo(X(p.lon), Y(p.lat)) : ctx.moveTo(X(p.lon), Y(p.lat)); started = true; } ctx.stroke();
+  ctx.strokeStyle = css("--ink"); ctx.lineWidth = 1.4 * dpr; ctx.setLineDash([5 * dpr, 4 * dpr]); ctx.beginPath();
+  trPts.forEach((p, i) => i ? ctx.lineTo(X(p.lon), Y(p.lat)) : ctx.moveTo(X(p.lon), Y(p.lat))); ctx.stroke(); ctx.setLineDash([]);
+  if (!Z && W > 640 * dpr) { ctx.fillStyle = css("--muted"); ctx.font = `italic ${10.5 * dpr}px ${css("--body")}`; const mid = truth(tOfS((COVER.exit + COVER.enter) / 2));
+    ctx.textAlign = "center"; ctx.fillText("more than 400 km from land: no radar or ADS-B ground station", X(mid.lon), Y(mid.lat) + 40 * dpr); ctx.textAlign = "left"; }
+  // methods
+  for (const m of selected()) {
+    const F = S.fine.m[m.id]; ctx.strokeStyle = css(m.color); ctx.lineWidth = 2.2 * dpr; ctx.beginPath();
+    F.P.forEach((p, i) => { const x = X(p.lon), y = Y(p.lat); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.stroke();
+  }
+  // grid points of the focus method
+  const fm = METHODS.find(m => m.id === $("focus").value), G = S.grid.m[fm.id];
+  const every = Math.max(1, Math.ceil(14 * dpr * kx / (880 * +$("dt").value / 60)));    // keep the squares about 14 px apart
+  if ($("showgrid").checked && G) {
+    ctx.strokeStyle = css(fm.color); ctx.fillStyle = css("--surface"); ctx.lineWidth = 1.5 * dpr;
+    G.P.forEach((p, k) => { if (k % every) return; const x = X(p.lon), y = Y(p.lat); if (x < -10 || x > W + 10 || y < -10 || y > H + 10) return;
+      ctx.beginPath(); ctx.rect(x - 3 * dpr, y - 3 * dpr, 6 * dpr, 6 * dpr); ctx.fill(); ctx.stroke(); });
+  }
+  // reports
+  if ($("showrep").checked) {
+    ctx.fillStyle = css("--pt"); ctx.strokeStyle = css("--surface"); ctx.lineWidth = 1.2 * dpr;
+    const r = (Z ? 4 : S.rep.t.length > 300 ? 2 : 3) * dpr;
+    S.rep.lat.forEach((la, i) => { const x = X(S.rep.lon[i]), y = Y(la); if (x < -10 || x > W + 10 || y < -10 || y > H + 10) return;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI); ctx.fill(); if (Z) ctx.stroke(); });
+  }
+  // airports
+  for (const A of [JFK, LIS]) { const x = X(A.lon), y = Y(A.lat); if (x < -40 || x > W + 40) continue;
+    ctx.fillStyle = css("--ink"); ctx.beginPath(); ctx.arc(x, y, 4.5 * dpr, 0, 2 * Math.PI); ctx.fill();
+    ctx.font = `600 ${11.5 * dpr}px ${css("--body")}`; ctx.textAlign = "center"; ctx.fillText(A === JFK ? "JFK" : "LIS", x, y + 18 * dpr); ctx.textAlign = "left"; }
+  // positions at time t: each method (dot), true aircraft (plane)
+  for (const m of selected()) { const p = S.f[m.id](S.t), x = X(p.lon), y = Y(p.lat);
+    ctx.fillStyle = css(m.color); ctx.strokeStyle = css("--surface"); ctx.lineWidth = 1.5 * dpr; ctx.beginPath(); ctx.arc(x, y, 5 * dpr, 0, 2 * Math.PI); ctx.fill(); ctx.stroke(); }
+  const ahead = truth(Math.min(T, S.t + 0.02)), back = truth(Math.max(0, S.t - 0.02));
+  plane(ctx, X(now.lon), Y(now.lat), Math.atan2(Y(ahead.lat) - Y(back.lat), X(ahead.lon) - X(back.lon)), 12 * dpr, css("--ink"), css("--surface"));
+  if (Z) { ctx.fillStyle = css("--muted"); ctx.font = `${10 * dpr}px ${css("--mono")}`; const bar = niceStep(Z.km, 3), bx = W - 16 * dpr - bar / kx, by = 16 * dpr;
+    ctx.strokeStyle = css("--ink"); ctx.lineWidth = 2 * dpr; ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx + bar / kx, by); ctx.stroke(); ctx.fillText(`${bar} km`, bx, by + 14 * dpr); }
+  $("maplegend").innerHTML = `<span class="dash" style="--c: var(--ink)">true path (great circle)</span><span class="dot" style="--c: var(--pt)">position reports (${S.rep.t.length})</span>` +
+    `<span class="box" style="--c: var(--gapband)">out of ground-station range</span>` + selected().map(m => `<span style="--c: var(${m.color})">${m.name}</span>`).join("") +
+    ($("showgrid").checked ? `<span class="nomark">□ grid points t<sub>k</sub> of ${fm.name.toLowerCase()}${every > 1 ? ` (one in ${every} shown)` : ""}</span>` : "");
+  $("formula").innerHTML = selected().map(m => `<div><span class="name" style="--chip: var(${m.color})"><span class="sw"></span>${m.name}</span><div class="eq">${m.eq}</div></div>`).join("") || "Select at least one method.";
+}
+
+// ---------------------------------------------------------------- drawing: time charts
+function axes(c, t0, t1, lo, hi, ylabel, log) {
+  const dpr = fitCanvas(c), ctx = c.getContext("2d"), W = c.width, H = c.height;
+  const padL = 58 * dpr, padR = 10 * dpr, padT = 10 * dpr, padB = 26 * dpr, w = W - padL - padR, h = H - padT - padB;
+  ctx.clearRect(0, 0, W, H);
+  const X = t => padL + (t - t0) / (t1 - t0) * w, tr = v => log ? Math.log10(v) : v;
+  const Y = v => padT + (tr(hi) - tr(v)) / (tr(hi) - tr(lo) || 1) * h;
+  c._axis = { x0: padL, w, t0, t1 };
+  // shaded: out of ground-station range
+  ctx.fillStyle = css("--gapfill"); const g0 = Math.max(t0, T_EXIT), g1 = Math.min(t1, T_ENTER); if (g1 > g0) ctx.fillRect(X(g0), padT, X(g1) - X(g0), h);
+  ctx.strokeStyle = css("--grid"); ctx.lineWidth = 1 * dpr; ctx.font = `${10 * dpr}px ${css("--mono")}`; ctx.fillStyle = css("--muted");
+  const span = (t1 - t0) * 60, stm = span > 120 ? 60 : niceStep(span, 5);
+  for (let m = Math.ceil(t0 * 60 / stm) * stm; m <= t1 * 60 + 1e-9; m += stm) { const x = X(m / 60); ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + h); ctx.stroke(); ctx.textAlign = "center"; ctx.fillText(hm(m / 60), Math.min(x, W - 16 * dpr), H - 8 * dpr); }
+  ctx.textAlign = "right";
+  if (log) { for (let e = Math.ceil(Math.log10(lo)); e <= Math.log10(hi); e++) { const y = Y(10 ** e); ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + w, y); ctx.stroke(); ctx.fillText(`10${String(e).replace(/-/g, "⁻").replace(/\d/g, d => "⁰¹²³⁴⁵⁶⁷⁸⁹"[d])}`, padL - 6 * dpr, y + 3 * dpr); } }
+  else { const st = niceStep(hi - lo, 5); for (let v = Math.ceil(lo / st) * st; v <= hi + 1e-9; v += st) { const y = Y(v); ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + w, y); ctx.stroke(); ctx.fillText(Math.abs(v) >= 1e4 ? Math.round(v).toLocaleString("en-US") : +v.toPrecision(6) + "", padL - 6 * dpr, y + 3 * dpr); } }
+  ctx.textAlign = "left"; ctx.fillText(ylabel, padL + 6 * dpr, padT + 12 * dpr);
+  ctx.strokeStyle = css("--line"); ctx.strokeRect(padL, padT, w, h);
+  return { ctx, dpr, X, Y, padL, padT, w, h, W, H };
+}
+function curve(A, ts, vals, color, width, dash, t0, t1, lo, hi) {
+  const { ctx, dpr, X, Y, padL, padT, w, h } = A; ctx.save(); ctx.beginPath(); ctx.rect(padL, padT, w, h); ctx.clip();
+  ctx.strokeStyle = color; ctx.lineWidth = width * dpr; ctx.setLineDash(dash ? [5 * dpr, 4 * dpr] : []); ctx.lineJoin = "round"; ctx.beginPath();
+  let first = true; for (let k = 0; k < ts.length; k++) { if (ts[k] < t0 - 0.02 || ts[k] > t1 + 0.02) continue; const v = Math.min(Math.max(vals[k], lo), hi);
+    first ? ctx.moveTo(X(ts[k]), Y(v)) : ctx.lineTo(X(ts[k]), Y(v)); first = false; }
+  ctx.stroke(); ctx.restore();
+}
+function nowLine(A) { const { ctx, X, padT, h } = A; ctx.strokeStyle = css("--ink"); ctx.globalAlpha = 0.5; ctx.lineWidth = 1 * A.dpr; ctx.beginPath(); ctx.moveTo(X(S.t), padT); ctx.lineTo(X(S.t), padT + h); ctx.stroke(); ctx.globalAlpha = 1; }
+function drawSeries() {
+  const q = $("qty").value, [t0, t1] = window_(), F = S.fine, ms = selected();
+  const get = { lat: p => p.lat, lon: p => p.lon, alt: p => p.alt };
+  const trv = q === "gs" ? F.tr.map(p => p.gs) : F.tr.map(get[q]);
+  const mv = Object.fromEntries(ms.map(m => [m.id, q === "gs" ? F.m[m.id].gs : F.m[m.id].P.map(get[q])]));
+  let lo = Infinity, hi = -Infinity; const inWin = k => F.t[k] >= t0 && F.t[k] <= t1;
+  trv.forEach((v, k) => { if (inWin(k)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } });
+  if (q !== "gs") for (const m of ms) mv[m.id].forEach((v, k) => { if (inWin(k)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } });
+  else { lo = 0; hi = Math.max(1200, hi * 1.15); for (const m of ms) mv[m.id].forEach((v, k) => { if (inWin(k) && m.id !== "hold") hi = Math.max(hi, Math.min(v, 2500)); }); }
+  const pad = (hi - lo) * 0.08 || (q === "alt" ? 500 : 0.01); if (q !== "gs") { lo -= pad; hi += pad; } else hi += pad;
+  const lab = { lat: "latitude φ (°N)", lon: "longitude λ (°E)", alt: "altitude h (ft)", gs: "ground speed (km/h)" }[q];
+  const A = axes($("series"), t0, t1, lo, hi, lab, false);
+  for (const m of ms) curve(A, F.t, mv[m.id], css(m.color), 2, false, t0, t1, lo, hi);
+  curve(A, F.t, trv, css("--ink"), 1.4, true, t0, t1, lo, hi);
+  if ($("showrep").checked && q !== "gs") { const { ctx, X, Y, dpr } = A; ctx.fillStyle = css("--pt"); ctx.strokeStyle = css("--surface"); ctx.lineWidth = 1 * dpr;
+    const vals = { lat: S.rep.lat, lon: S.rep.lon, alt: S.rep.alt }[q];
+    S.rep.t.forEach((t, i) => { if (t < t0 || t > t1) return; ctx.beginPath(); ctx.arc(X(t), Y(vals[i]), 3 * dpr, 0, 2 * Math.PI); ctx.fill(); ctx.stroke(); }); }
+  nowLine(A);
+  $("serieslegend").innerHTML = `<span class="dash" style="--c: var(--ink)">true</span>` + (q !== "gs" && $("showrep").checked ? `<span class="dot" style="--c: var(--pt)">reports</span>` : "") +
+    ms.map(m => `<span style="--c: var(${m.color})">${m.name}</span>`).join("") + `<span class="box" style="--c: var(--gapfill)">out of range</span>`;
+  $("seriesnote").innerHTML = q === "gs" ? "Ground speed of each interpolated track: the distance between p(t − 10 s) and p(t + 10 s), divided by 20 s. The hold method jumps, so its speed is 0 or off the chart." :
+    q === "alt" ? "Each method interpolates the reported altitudes with its own 1-D rule: hold, linear (also for the great circle), cubic spline or PCHIP." :
+    "Latitude and longitude of the great circle change smoothly but not linearly in time.";
+}
+function drawErr() {
+  const kind = $("errkind").value, log = $("logy").checked, [t0, t1] = window_(), F = S.fine, ms = selected();
+  const floor = kind === "alt" ? 1 : 1e-3, val = e => Math.abs(e[kind]);
+  let hi = floor * 10; for (const m of ms) F.m[m.id].E.forEach((e, k) => { if (F.t[k] >= t0 && F.t[k] <= t1) hi = Math.max(hi, val(e)); });
+  let lo = log ? floor : 0; if (log) hi = 10 ** Math.ceil(Math.log10(hi) + 1e-9); else hi *= 1.08;
+  const A = axes($("err"), t0, t1, lo, hi, kind === "alt" ? "|altitude error| (ft)" : `|${{ pos: "position", xt: "cross-track", at: "along-track" }[kind]} error| (km)`, log);
+  for (const m of ms) curve(A, F.t, F.m[m.id].E.map(e => Math.max(floor, val(e))), css(m.color), 2, false, t0, t1, lo, hi);
+  nowLine(A);
+  $("errlegend").innerHTML = ms.map(m => `<span style="--c: var(${m.color})">${m.name}</span>`).join("") + (log ? `<span class="nomark" style="--c: transparent">values below ${kind === "alt" ? "1 ft" : "1 m"} drawn at the bottom</span>` : "");
+}
+function drawTables() {
+  const ms = selected(), st = ms.map(m => S.stats[m.id]), best = k => Math.min(...st.map(s => s[k]));
+  const cell = (m, k, f) => `<td class="num${ms.length > 1 && S.stats[m.id][k] === best(k) ? " best" : ""}">${f(S.stats[m.id][k])}</td>`;
+  $("readout").innerHTML = ms.map(m => `<tr><td><span class="name" style="--chip: var(${m.color})"><span class="sw"></span>${m.name}</span></td>
+    ${cell(m, "max", fkm)}${cell(m, "rms", fkm)}${cell(m, "xt", fkm)}${cell(m, "alt", fft)}${cell(m, "ov", v => v < 0.5 ? "0 ft" : fft(v))}${cell(m, "gs", v => Math.round(v) + " km/h")}</tr>`).join("")
+    || `<tr><td colspan="7">Select at least one method.</td></tr>`;
+  const n = S.grid.t.length, dtm = +$("dt").value;
+  $("readlabel").textContent = `Readout at the ${n} grid points (Δt = ${fmin(dtm)})`;
+  const fm = METHODS.find(m => m.id === $("focus").value), G = S.grid.m[fm.id], k0 = Math.round(S.t * 60 / dtm);
+  $("gridlabel").innerHTML = `Resampled track near t: ${fm.name}`;
+  const rows = []; for (let k = Math.max(0, Math.min(n - 5, k0 - 2)); k < Math.min(n, Math.max(0, Math.min(n - 5, k0 - 2)) + 5); k++) {
+    const p = G.P[k]; rows.push(`<tr${k === k0 ? ' class="now"' : ""}><td class="num">${k}</td><td class="num">${hm(S.grid.t[k], dtm < 1)}</td><td class="num">${p.lat.toFixed(4)}°</td><td class="num">${p.lon.toFixed(4)}°</td><td class="num">${fft(p.alt)}</td><td class="num">${Math.round(G.gs[k])} km/h</td><td class="num">${fkm(G.E[k].pos)}</td></tr>`); }
+  $("gridrows").innerHTML = rows.join("");
+  const tr = truth(S.t);
+  $("tseekval").textContent = `${hm(S.t)} (${Math.round(tr.s).toLocaleString("en-US")} km)`; $("tseek").value = (S.t * 60).toFixed(2);
+  $("status").textContent = `${S.rep.t.length} reports · flight time ${hm(T)} · ${Math.round(D).toLocaleString("en-US")} km · out of range ${hm(T_EXIT)}–${hm(T_ENTER)}`;
+}
+function drawAll() { drawMap(); drawSeries(); drawErr(); drawTables(); }
+
+// ---------------------------------------------------------------- boot
+buildControls();
+const hash = location.hash.replace("#", "");
+loadScenario(SCEN[hash] ? hash : "track");
+window.addEventListener("hashchange", () => { const h = location.hash.replace("#", ""); if (SCEN[h] && h !== S.scen) loadScenario(h); });
+window.addEventListener("resize", () => drawAll());
+try { window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawAll); } catch (e) {}
+new MutationObserver(drawAll).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+</script>
+</html>

@@ -89,6 +89,10 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 
 /* tabs that show another course page in full width (module.embed) */
 .module.full { grid-template-columns: minmax(0, 1fr) }
+/* overview tab (module.landing): picture left, description right */
+.module.landing { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) }
+.module.landing .desc { margin-top: 8px }
+@media (max-width: 880px) { .module.landing { grid-template-columns: minmax(0, 1fr) } }
 .panel.embed iframe { display: block; width: 100%; height: calc(100vh - 150px); min-height: 640px; border: 0; border-radius: 6px }
 
 </style>
@@ -1057,7 +1061,9 @@ const UI = (() => {
       }
       if (!state[m.id]) {
         const plots = el("div", { class: "plots" }), ctrls = el("div", { class: "ctrls" }), desc = el("div", { class: "desc" });
-        const sec = el("section", { class: "module", "data-id": m.id }, el("div", { class: "panel plots-col" }, UI.videos((cfg.videos || {})[m.id]), plots, desc), el("div", { class: "panel ctrls" }, el("h2", {}, m.title), ctrls));
+        const sec = m.landing   // an overview tab: the picture on the left, the description on the right, no controls
+          ? el("section", { class: "module landing", "data-id": m.id }, el("div", { class: "panel plots-col" }, plots), el("div", { class: "panel" }, el("h2", {}, m.heading || m.title), desc))
+          : el("section", { class: "module", "data-id": m.id }, el("div", { class: "panel plots-col" }, UI.videos((cfg.videos || {})[m.id]), plots, desc), el("div", { class: "panel ctrls" }, el("h2", {}, m.title), ctrls));
         host.append(sec);
         desc.innerHTML = (m.desc || "") + (m.tries ? "<p><b>Try this</b></p><ul>" + m.tries.map(t => `<li>${t}</li>`).join("") + "</ul>" : "") + (m.ref ? `<p class="ref">${m.ref}</p>` : "");
         const ctx = {

@@ -89,6 +89,10 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 
 /* tabs that show another course page in full width (module.embed) */
 .module.full { grid-template-columns: minmax(0, 1fr) }
+/* overview tab (module.landing): picture left, description right */
+.module.landing { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) }
+.module.landing .desc { margin-top: 8px }
+@media (max-width: 880px) { .module.landing { grid-template-columns: minmax(0, 1fr) } }
 .panel.embed iframe { display: block; width: 100%; height: calc(100vh - 150px); min-height: 640px; border: 0; border-radius: 6px }
 
 </style>
@@ -1057,7 +1061,9 @@ const UI = (() => {
       }
       if (!state[m.id]) {
         const plots = el("div", { class: "plots" }), ctrls = el("div", { class: "ctrls" }), desc = el("div", { class: "desc" });
-        const sec = el("section", { class: "module", "data-id": m.id }, el("div", { class: "panel plots-col" }, UI.videos((cfg.videos || {})[m.id]), plots, desc), el("div", { class: "panel ctrls" }, el("h2", {}, m.title), ctrls));
+        const sec = m.landing   // an overview tab: the picture on the left, the description on the right, no controls
+          ? el("section", { class: "module landing", "data-id": m.id }, el("div", { class: "panel plots-col" }, plots), el("div", { class: "panel" }, el("h2", {}, m.heading || m.title), desc))
+          : el("section", { class: "module", "data-id": m.id }, el("div", { class: "panel plots-col" }, UI.videos((cfg.videos || {})[m.id]), plots, desc), el("div", { class: "panel ctrls" }, el("h2", {}, m.title), ctrls));
         host.append(sec);
         desc.innerHTML = (m.desc || "") + (m.tries ? "<p><b>Try this</b></p><ul>" + m.tries.map(t => `<li>${t}</li>`).join("") + "</ul>" : "") + (m.ref ? `<p class="ref">${m.ref}</p>` : "");
         const ctx = {
@@ -1091,7 +1097,8 @@ const UI = (() => {
 
 const PAGE = {"title": "Linear Systems", "sub": "Heath Chapter 2 \u00b7 interactive modules", "footer": "<div class=\"fl\"><b>Textbooks:</b> M. T. Heath, <i>Scientific Computing: An Introductory Survey</i>, revised 2nd ed., SIAM, 2018 \u00b7 J. Stewart, D. Clegg and S. Watson, <i>Calculus: Early Transcendentals</i>, 9th ed., Cengage, 2021 \u00b7 S. Boyd and L. Vandenberghe, <a href=\"https://web.stanford.edu/~boyd/vmls/\"><i>Introduction to Applied Linear Algebra: Vectors, Matrices, and Least Squares</i></a> (VMLS), Cambridge University Press, 2018.</div><div class=\"fl\"><b>Disclaimer:</b> Original code written for CSc 302/303 (CCNY); numerics checked against NumPy and SciPy.</div>", "links": "<span class=\"nav\"><a href=\"index.html\">Interactive modules</a> \u00b7 <a href=\"csc302_info.html\">CSc 302 Info</a> \u00b7 <a href=\"csc303_info.html\">CSc 303 Info</a> \u00b7 <a href=\"multivariable_calculus.html\">Calc pages</a> \u00b7 <a href=\"unit_summaries.html\">Unit summaries</a></span>", "videos": {}};
 /* Chapter 2 modules: conditioning of 2x2 systems, vector p-norms, matrix condition number, the error bound,
-   Gaussian elimination (LU) with pivoting, Gauss-Jordan elimination, Cholesky factorization. Heath §2.1-2.5. */
+   Gaussian elimination (LU) with pivoting, Gauss-Jordan elimination, Cholesky factorization, and banded vs dense solves
+   (timing and accuracy of dense LU, dense Cholesky, banded Cholesky and the Thomas algorithm). Heath §2.1-2.5. */
 (() => {
   const fmt = N.fmt, el = UI.el;
   const circle = (n = 240) => [...Array(n + 1).keys()].map(i => [Math.cos(2 * Math.PI * i / n), Math.sin(2 * Math.PI * i / n)]);
@@ -1385,7 +1392,179 @@ const PAGE = {"title": "Linear Systems", "sub": "Heath Chapter 2 \u00b7 interact
     },
   };
 
-  UI.page(Object.assign({}, PAGE, { modules: [conditioning, pnorms, condNumber, errorBound, gauss, gaussJordan, cholesky] }));
+  /* ---- Banded vs dense solves: kernels on Float64Array (row-major dense, band storage for the lower factor) ---- */
+  const BAND = (() => {
+    const rng = s => () => { s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+    // lower band of an SPD matrix: B[i*(b+1) + (i-k)... ] stored as B[i][d] = A[i][i-d], d = 0..b
+    function make(kind, n, seed = 1) {
+      const b = kind === "d2" ? 1 : kind === "d4" ? 2 : kind === "r5" ? 5 : 20, w = b + 1, B = new Float64Array(n * w);
+      if (kind === "d2") for (let i = 0; i < n; i++) { B[i * w] = 2; if (i) B[i * w + 1] = -1; }
+      else if (kind === "d4") for (let i = 0; i < n; i++) { B[i * w] = (i === 0 || i === n - 1) ? 5 : 6; if (i) B[i * w + 1] = -4; if (i > 1) B[i * w + 2] = 1; }
+      else { const r = rng(seed * 7919 + n), row = new Float64Array(n);
+        for (let i = 0; i < n; i++) for (let d = 1; d <= b && d <= i; d++) { const v = 2 * r() - 1; B[i * w + d] = v; row[i] += Math.abs(v); row[i - d] += Math.abs(v); }
+        for (let i = 0; i < n; i++) B[i * w] = row[i] + 1; }
+      return { n, b, w, B };
+    }
+    const dense = M => { const { n, b, w, B } = M, A = new Float64Array(n * n);
+      for (let i = 0; i < n; i++) for (let d = 0; d <= b && d <= i; d++) { const v = B[i * w + d]; A[i * n + i - d] = v; A[(i - d) * n + i] = v; } return A; };
+    const matvec = (M, x) => { const { n, b, w, B } = M, y = new Float64Array(n);
+      for (let i = 0; i < n; i++) { y[i] += B[i * w] * x[i]; for (let d = 1; d <= b && d <= i; d++) { const v = B[i * w + d]; y[i] += v * x[i - d]; y[i - d] += v * x[i]; } } return y; };
+    // dense LU with partial pivoting (like a general dense solve), then the two triangular solves
+    function luSolve(A0, n, rhs) {
+      const A = A0.slice(), x = rhs.slice();
+      for (let k = 0; k < n; k++) {
+        let p = k, m = Math.abs(A[k * n + k]); for (let i = k + 1; i < n; i++) { const v = Math.abs(A[i * n + k]); if (v > m) { m = v; p = i; } }
+        if (p !== k) { for (let j = 0; j < n; j++) { const t = A[k * n + j]; A[k * n + j] = A[p * n + j]; A[p * n + j] = t; } const t = x[k]; x[k] = x[p]; x[p] = t; }
+        const piv = A[k * n + k];
+        for (let i = k + 1; i < n; i++) { const l = A[i * n + k] / piv; A[i * n + k] = l; const ri = i * n, rk = k * n; for (let j = k + 1; j < n; j++) A[ri + j] -= l * A[rk + j]; x[i] -= l * x[k]; }
+      }
+      for (let i = n - 1; i >= 0; i--) { let s = x[i]; for (let j = i + 1; j < n; j++) s -= A[i * n + j] * x[j]; x[i] = s / A[i * n + i]; }
+      return x;
+    }
+    // dense Cholesky (lower triangle), then L y = b, L^T x = y
+    function cholSolve(A0, n, rhs) {
+      const A = A0.slice(), x = rhs.slice();
+      for (let j = 0; j < n; j++) {
+        let s = A[j * n + j]; for (let k = 0; k < j; k++) s -= A[j * n + k] * A[j * n + k];
+        if (!(s > 0)) return { fail: j }; const d = Math.sqrt(s); A[j * n + j] = d;
+        for (let i = j + 1; i < n; i++) { let t = A[i * n + j]; const ri = i * n, rj = j * n; for (let k = 0; k < j; k++) t -= A[ri + k] * A[rj + k]; A[ri + j] = t / d; }
+      }
+      for (let i = 0; i < n; i++) { let s = x[i]; for (let k = 0; k < i; k++) s -= A[i * n + k] * x[k]; x[i] = s / A[i * n + i]; }
+      for (let i = n - 1; i >= 0; i--) { let s = x[i]; for (let k = i + 1; k < n; k++) s -= A[k * n + i] * x[k]; x[i] = s / A[i * n + i]; }
+      return { x };
+    }
+    // banded Cholesky in band storage: L[i][d] = l(i, i-d); the factor needs no entries outside the band (no fill-in)
+    function bandChol(M, rhs) {
+      const { n, b, w } = M, L = M.B.slice(), x = rhs.slice();
+      for (let j = 0; j < n; j++) {
+        let s = L[j * w]; for (let d = 1; d <= b && d <= j; d++) s -= L[j * w + d] * L[j * w + d];
+        if (!(s > 0)) return { fail: j }; const dj = Math.sqrt(s); L[j * w] = dj;
+        for (let i = j + 1; i <= j + b && i < n; i++) {        // l(i, j), i - j = e
+          const e = i - j; let t = L[i * w + e];
+          for (let k = Math.max(0, i - b); k < j; k++) t -= L[i * w + (i - k)] * L[j * w + (j - k)];
+          L[i * w + e] = t / dj;
+        }
+      }
+      for (let i = 0; i < n; i++) { let s = x[i]; for (let d = 1; d <= b && d <= i; d++) s -= L[i * w + d] * x[i - d]; x[i] = s / L[i * w]; }
+      for (let i = n - 1; i >= 0; i--) { let s = x[i]; for (let d = 1; d <= b && i + d < n; d++) s -= L[(i + d) * w + d] * x[i + d]; x[i] = s / L[i * w]; }
+      return { x, L };
+    }
+    // Thomas algorithm (tridiagonal LU without pivoting), for b = 1
+    function thomas(M, rhs) {
+      const { n, w, B } = M, dp = new Float64Array(n), x = rhs.slice(); dp[0] = B[0];
+      for (let i = 1; i < n; i++) { const a = B[i * w + 1], l = a / dp[i - 1]; dp[i] = B[i * w] - l * a; x[i] -= l * x[i - 1]; }
+      x[n - 1] /= dp[n - 1];
+      for (let i = n - 2; i >= 0; i--) x[i] = (x[i] - B[(i + 1) * w + 1] * x[i + 1]) / dp[i];
+      return { x };
+    }
+    return { rng, make, dense, matvec, luSolve, cholSolve, bandChol, thomas };
+  })();
+
+  const banded = {
+    id: "banded", title: "Banded vs dense solves",
+    ref: "Heath §2.5.2–2.5.3 · CSc 302 meeting 10 · CSc 303 Lab 6",
+    desc: `<p>A matrix with bandwidth β has a<sub>ij</sub> = 0 when |i − j| &gt; β. Without pivoting, the Cholesky factor of a banded SPD matrix has the same band: there is no fill-in
+      outside it, so the factor needs about (β + 1)n numbers instead of n², and about nβ²/2 multiply–adds instead of n³/6. For β = 1 (tridiagonal) the whole solve, the Thomas algorithm, takes about 8n operations.
+      The left plot times the solvers in this browser for growing n (log–log axes, so a cost Cn<sup>p</sup> is a line of slope p).</p>
+      <p>The right plot solves Ax = b with a known x and shows the relative error. <b>Analytically</b>, the second difference matrix tridiag(−1, 2, −1) and the fourth difference matrix (its square, pentadiagonal) are SPD for
+      every n, so Cholesky always succeeds and the solution is unique. <b>Numerically</b>, cond₂ grows like n² and n⁴, and the computed solution can lose all its digits, or Cholesky can even meet a pivot that rounding has made ≤ 0.</p>`,
+    tries: ["Second difference: read the slopes of the two families of timing curves. Use the readout to estimate how long a dense solve with n = 10⁶ would take, and how much memory it would need.",
+      "Second difference: how fast does the error of the banded solve grow with n? Compare it with ε_mach · cond₂. Is the bound sharp?",
+      "Fourth difference: at what n is the error about 1 (no correct digits)? What does Cholesky do at n = 10⁶, although the matrix is SPD for every n?",
+      "Random band with β = 20: for which n is the banded solver faster than dense Cholesky? Compare with the operation counts nβ²/2 and n³/6."],
+    init(ctx) {
+      const pt = ctx.plot("Time of one solve (ms) vs n", { logx: true, logy: true, half: true, aspect: "1 / 1", pad: [14, 14, 34, 54] });
+      const pe = ctx.plot("Relative error ‖x̂ − x‖ / ‖x‖ vs n", { logx: true, logy: true, half: true, aspect: "1 / 1", pad: [14, 14, 34, 54] });
+      const kind = UI.select({ label: "Matrix", options: [["d2", "second difference tridiag(−1, 2, −1), β = 1"], ["d4", "fourth difference (pentadiagonal), β = 2"], ["r5", "random SPD band, β = 5"], ["r20", "random SPD band, β = 20"]] }, () => run());
+      const dmax = UI.select({ label: "Largest n for the dense solvers", options: [["200", "200"], ["400", "400"], ["800", "800 (about a second)"]], value: "400" }, () => run());
+      ctx.add(kind, dmax, UI.buttons([["Time again", () => run()]]));
+      const out = ctx.readout("Results");
+      const { make, dense, matvec, luSolve, cholSolve, bandChol, thomas, rng } = BAND;
+      const EPS = 2 ** -52;
+      const condExact = (k, n) => { const c = 1 / Math.tan(Math.PI / (2 * (n + 1))) ** 2; return k === "d2" ? c : k === "d4" ? c * c : NaN; };
+      const relerr = (x, y) => { let a = 0, b = 0; for (let i = 0; i < y.length; i++) { a += (x[i] - y[i]) ** 2; b += y[i] ** 2; } return Math.sqrt(a / b); };
+      const time = f => { f(); let k = 0, t0 = performance.now(), t; do { f(); k++; t = performance.now() - t0; } while (t < 25 && k < 200); return Math.max(t / k, 1e-4); };
+      const NS = [10, 25, 50, 100, 200, 400, 800, 2e3, 5e3, 1e4, 2e4, 5e4, 1e5, 2e5, 5e5, 1e6];
+      let S = null;
+      const run = () => { out.textContent = "Measuring the solvers in this browser…"; setTimeout(compute, 30); };
+      function compute() {
+        const k = kind.value, nbMax = k === "d2" || k === "d4" ? 1e6 : 1e5, ndMax = +dmax.value;
+        { const W = make(k, 2000), wb = matvec(W, new Float64Array(2000).fill(1)); for (let i = 0; i < 20; i++) { bandChol(W, wb); if (k === "d2") thomas(W, wb); } const Wd = make(k, 60), Ad = dense(Wd), bd = matvec(Wd, new Float64Array(60).fill(1)); for (let i = 0; i < 20; i++) { luSolve(Ad, 60, bd); cholSolve(Ad, 60, bd); } }
+        const R = { k, ndMax, nbMax, dense: [], band: [], th: [], fail: null, piv: null };
+        for (const n of [25, 50, 100, 200, 400, 800].filter(n => n <= ndMax)) {
+          const M = make(k, n), A = dense(M), r = rng(n), xt = Float64Array.from({ length: n }, () => 2 * r() - 1), b = matvec(M, xt);
+          const lu = luSolve(A, n, b), ch = cholSolve(A, n, b);
+          R.dense.push({ n, tLU: time(() => luSolve(A, n, b)), tCh: time(() => cholSolve(A, n, b)), eLU: relerr(lu, xt), eCh: ch.x ? relerr(ch.x, xt) : NaN });
+        }
+        for (const n of NS.filter(n => n <= nbMax)) {
+          const M = make(k, n), r = rng(n), xt = Float64Array.from({ length: n }, () => 2 * r() - 1), b = matvec(M, xt);
+          const s = bandChol(M, b);
+          R.band.push({ n, t: time(() => bandChol(M, b)), e: s.x ? relerr(s.x, xt) : NaN, fail: s.fail });
+          if (s.fail !== undefined && R.fail === null) R.fail = { n, col: s.fail };
+          if (k === "d2") { R.th.push({ n, t: time(() => thomas(M, b)), e: relerr(thomas(M, b).x, xt) }); if (n === nbMax) R.piv = s.L[(n - 1) * M.w] ** 2 - (n + 1) / n; }
+        }
+        R.bw = make(k, 10).b;
+        S = R; ctx.redraw();
+      }
+      run();
+      return () => {
+        if (!S) return;
+        const { k, ndMax, nbMax, dense: D, band: Bd, th: Th } = S, f = (x, d = 3) => fmt(x, d);
+        const ts = [...D.flatMap(d => [d.tLU, d.tCh]), ...Bd.map(d => d.t), ...Th.map(d => d.t)];
+        const tlo = Math.min(...ts), thi = Math.max(...ts);
+        pt.view(8, 1.3e6, 10 ** Math.floor(Math.log10(tlo) - 0.3), 10 ** Math.ceil(Math.log10(thi) + 2.3)).begin("n", "ms");
+        // reference slopes through the last point of each family
+        const dl = D[D.length - 1], bl = Bd[Bd.length - 1];
+        if (dl) pt.fn(n => dl.tCh * (n / dl.n) ** 3, 8, 1.3e6, { color: "--muted", width: 1, dash: [4, 4] });
+        pt.fn(n => bl.t * (n / bl.n), 8, 1.3e6, { color: "--muted", width: 1, dash: [4, 4] });
+        const series = (P, xs, ys, color) => { P.line(xs, ys, { color, width: 2 }); P.pts(xs, ys, { color, r: 3.5 }); };
+        series(pt, D.map(d => d.n), D.map(d => d.tLU), "--c4");
+        series(pt, D.map(d => d.n), D.map(d => d.tCh), "--c2");
+        series(pt, Bd.map(d => d.n), Bd.map(d => d.t), "--c1");
+        if (Th.length) series(pt, Th.map(d => d.n), Th.map(d => d.t), "--c3");
+        pt.note("dense LU (partial pivoting)", { color: "--c4", bold: true }).note("dense Cholesky", { color: "--c2", bold: true, line: 1 }).note("banded Cholesky", { color: "--c1", bold: true, line: 2 });
+        if (Th.length) pt.note("tridiagonal (Thomas)", { color: "--c3", bold: true, line: 3 });
+        pt.note("dashed: slopes 3 and 1", { line: Th.length ? 4 : 3 });
+        pt.end();
+        const es = [...D.flatMap(d => [d.eLU, d.eCh]), ...Bd.map(d => d.e), ...Th.map(d => d.e)].filter(e => Number.isFinite(e) && e > 0);
+        const elo = Math.min(1e-16, ...es), ehi = Math.max(10, ...es) * 1e3;
+        pe.view(8, 1.3e6, 10 ** Math.floor(Math.log10(elo)), 10 ** Math.ceil(Math.log10(ehi))).begin("n", "relative error");
+        pe.hline(EPS, { color: "--muted", width: 1, dash: [2, 3] }); pe.hline(1, { color: "--err", width: 1, dash: [2, 3] });
+        if (k === "d2" || k === "d4") pe.fn(n => EPS * condExact(k, n), 8, 1.3e6, { color: "--ink", width: 1.5, dash: [6, 4] });
+        series(pe, D.map(d => d.n), D.map(d => d.eLU), "--c4");
+        series(pe, D.map(d => d.n), D.map(d => d.eCh), "--c2");
+        const ok = Bd.filter(d => Number.isFinite(d.e));
+        series(pe, ok.map(d => d.n), ok.map(d => d.e), "--c1");
+        if (Th.length) series(pe, Th.map(d => d.n), Th.map(d => d.e), "--c3");
+        if (S.fail) { pe.vline(S.fail.n, { color: "--err", width: 1.5, dash: [4, 3] }); pe.note(`Cholesky stops at n = ${S.fail.n.toLocaleString("en-US")}`, { color: "--err", bold: true, right: true, line: 1 }); }
+        pe.note(k === "d2" || k === "d4" ? "dashed: ε_mach · cond₂(A)" : "", { color: "--ink", bold: true });
+        pe.text(1e1, 1, "1 = no correct digits", { color: "--err", dy: -9, size: 11 });
+        pe.end();
+        const name = { d2: "second difference, β = 1", d4: "fourth difference, β = 2", r5: "random SPD band, β = 5", r20: "random SPD band, β = 20" }[k];
+        const nB = Bd[Bd.length - 1].n, b = S.bw;
+        const days = ms => ms > 3156e7 ? `${f(ms / 3156e7, 2)} years` : ms > 864e5 ? `${f(ms / 864e5, 2)} days` : ms > 36e5 ? `${f(ms / 36e5, 2)} hours` : ms > 6e4 ? `${f(ms / 6e4, 2)} minutes` : `${f(ms / 1e3, 2)} s`;
+        const big = n => n.toLocaleString("en-US");
+        let t = `${name}\n`;
+        if (dl) t += `\nat n = ${dl.n}:\n  dense LU        ${f(dl.tLU)} ms\n  dense Cholesky  ${f(dl.tCh)} ms\n`;
+        const bAt = Bd.find(d => dl && d.n >= dl.n);
+        if (bAt) t += `  banded Cholesky ${f(bAt.t)} ms` + (bAt.n !== dl.n ? ` (n = ${bAt.n})` : "") + "\n";
+        const thAt = Th.find(d => dl && d.n >= dl.n);
+        if (thAt) t += `  Thomas          ${f(thAt.t)} ms\n`;
+        t += `\nat n = ${big(nB)}:\n  banded Cholesky ${f(bl.t)} ms\n`;
+        if (Th.length) t += `  Thomas          ${f(Th[Th.length - 1].t)} ms\n`;
+        if (dl) t += `  dense Cholesky would take\n  about ${days(dl.tCh * (nB / dl.n) ** 3)} (scaling n³)\n`;
+        t += `storage: dense n² = ${f(nB * nB * 8 / 1e9, 3)} GB,\n  band (β+1)n = ${f((b + 1) * nB * 8 / 1e6, 3)} MB\n`;
+        if (k === "d2" || k === "d4") t += `\ncond₂(A) at n = ${big(nB)}: ${f(condExact(k, nB), 3)}\n  (exact formula; ≈ ${k === "d2" ? "4n²/π²" : "16n⁴/π⁴"})\n`;
+        const eB = Bd.filter(d => Number.isFinite(d.e)); const lastE = eB[eB.length - 1];
+        if (lastE) t += `error of banded Cholesky\n  at n = ${big(lastE.n)}: ${f(lastE.e, 2)}\n`;
+        if (k === "d2" && S.piv !== null) t += `last pivot: computed ℓₙₙ² − exact (n+1)/n\n  = ${f(S.piv, 2)}: the factorization itself\n  is accurate; the loss is in cond₂\n`;
+        if (S.fail) t += `\nCholesky stops at n = ${big(S.fail.n)}, column ${big(S.fail.col + 1)}:\n  a pivot ≤ 0 in floating point,\n  though analytically every pivot is > 0\n`;
+        out.textContent = t;
+      };
+    },
+  };
+
+  UI.page(Object.assign({}, PAGE, { modules: [conditioning, pnorms, condNumber, errorBound, gauss, gaussJordan, cholesky, banded] }));
 })();
 
 </script>

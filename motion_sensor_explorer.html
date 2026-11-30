@@ -1,0 +1,611 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Motion from Sensor Data</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Spline+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Motion from sensor data (Heath Ch 8): a phone rides an elevator or a train between two stations.
+   The accelerometer measures a(t); integrating twice (rectangle, trapezoid, Simpson) gives v(t) and x(t).
+   GPS measures x(t); differencing (forward, central, local least squares) gives v(t) and a(t).
+   The true motion is known (a(t) is a sum of smooth tanh pulses), so every error can be measured.
+   Integration smooths noise but accumulates bias; differentiation amplifies noise: the step must balance truncation and noise.
+   Layout follows flight_tracking_explorer.html. */
+:root {
+  --bg: #F6F8FB; --surface: #FFFFFF; --ink: #1F2433; --muted: #5B6478; --line: #D9DEE7; --focus: #0072B2;
+  --m-rect: #D55E00; --m-trap: #0072B2; --m-simp: #009E73; --m-fwd: #CC79A7; --m-cen: #E69F00; --m-sg: #56B4E9;
+  --grid: #E8ECF2; --track: #C9D0DB; --pt: #1F2433; --shaft: #EEF3F9;
+  --ok: #1E7F4F; --warn: #A35A00; --bad: #B3261E;
+  --display: "Spline Sans", "Segoe UI", system-ui, sans-serif;
+  --body: "Spline Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121722; --surface: #1A2130; --ink: #E6EAF2; --muted: #9AA4B8; --line: #2D3648; --focus: #56B4E9;
+  --m-rect: #FF8A4C; --m-trap: #56B4E9; --m-simp: #2DC79A; --m-fwd: #E39BC6; --m-cen: #F5B935; --m-sg: #8FD3FF;
+  --grid: #222A3A; --track: #3E485C; --pt: #E6EAF2; --shaft: #15202F;
+  --ok: #5BD69A; --warn: #F5B935; --bad: #FF7A70; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #121722; --surface: #1A2130; --ink: #E6EAF2; --muted: #9AA4B8; --line: #2D3648; --focus: #56B4E9;
+  --m-rect: #FF8A4C; --m-trap: #56B4E9; --m-simp: #2DC79A; --m-fwd: #E39BC6; --m-cen: #F5B935; --m-sg: #8FD3FF;
+  --grid: #222A3A; --track: #3E485C; --pt: #E6EAF2; --shaft: #15202F;
+  --ok: #5BD69A; --warn: #F5B935; --bad: #FF7A70; color-scheme: dark }
+
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { background: var(--bg); color: var(--ink); font: 15px/1.5 var(--body); margin: 0 }
+.wrap { max-width: 1560px; margin: 0 auto; padding-inline: 20px; padding-block: 20px 40px; display: grid; gap: 18px }
+header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 20px }
+h1 { font: 700 1.55rem/1.15 var(--display); margin: 0; letter-spacing: -0.01em; text-wrap: balance }
+.sub { color: var(--muted); margin: 0; font-size: 0.92rem }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-width: 0 }
+canvas { display: block; width: 100%; touch-action: none }
+.hint { display: flex; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap; font-size: 0.85rem; color: var(--muted); margin-top: 8px }
+.mono, td.num, .val { font-family: var(--mono); font-variant-numeric: tabular-nums }
+.eq { font-family: var(--mono); font-size: 0.84rem; color: var(--muted); margin-top: 6px; overflow-wrap: anywhere }
+.note { font-size: 0.9rem; margin-top: 6px }
+.section-label { font-size: 0.72rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px }
+select, button, input[type=range] { font: inherit; color: inherit }
+select { width: 100%; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg) }
+.methods { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px }
+.chip { display: flex; align-items: center; gap: 8px; padding: 6px 9px; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; user-select: none; font-size: 0.9rem }
+.chip input { accent-color: var(--chip); margin: 0 }
+.chip .sw { width: 14px; height: 4px; border-radius: 2px; background: var(--chip); flex: none }
+.chip:has(input:checked) { border-color: var(--chip) }
+.row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 10px }
+.row label { font-size: 0.9rem }
+.row input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--focus) }
+.check { display: flex; align-items: center; gap: 8px; font-size: 0.9rem }
+.check input { accent-color: var(--focus); margin: 0 }
+.settings { display: grid; gap: 10px }
+fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px 10px; margin: 0; display: grid; gap: 8px; min-width: 0 }
+legend { font-size: 0.8rem; font-weight: 600; padding: 0 4px; color: var(--muted) }
+.play { display: flex; flex-wrap: wrap; gap: 8px }
+button { padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); cursor: pointer; font-weight: 600 }
+button.primary { background: var(--ink); color: var(--surface); border-color: var(--ink) }
+button.small { padding: 4px 10px; font-size: 0.85rem }
+button:focus-visible, select:focus-visible, input:focus-visible, .chip:focus-within { outline: 2px solid var(--focus); outline-offset: 2px }
+.tablewrap { overflow-x: auto }
+table { border-collapse: collapse; width: 100%; font-size: 0.86rem }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap }
+th { font-weight: 600; color: var(--muted); font-size: 0.75rem; letter-spacing: 0.04em; text-transform: uppercase }
+th.num { text-align: right }
+td.num { text-align: right }
+td.best { font-weight: 700; color: var(--ok) }
+tr.now td { background: color-mix(in srgb, var(--focus) 10%, transparent) }
+.name { display: flex; align-items: center; gap: 8px }
+.name .sw { width: 14px; height: 4px; border-radius: 2px; background: var(--chip) }
+.try { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; font-size: 0.9rem }
+.try b { font-weight: 600 }
+.legendline { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.8rem; color: var(--muted); margin-top: 4px }
+.legendline span::before { content: ""; display: inline-block; width: 16px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; background: var(--c) }
+.legendline span.dash::before { background: repeating-linear-gradient(90deg, var(--c) 0 4px, transparent 4px 7px) }
+.legendline span.dot::before { width: 8px; height: 8px; border-radius: 50% }
+.legendline span.nomark::before { display: none }
+.legendline span.box::before { width: 14px; height: 10px; border-radius: 2px; border: 1px solid var(--line) }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 8px }
+.toolbar select { width: auto }
+.toolbar .section-label { margin: 0 }
+
+#ride { aspect-ratio: 3.2 / 1; border-radius: 6px; max-width: 100% }
+#series, #err { aspect-ratio: 16 / 8; max-width: 100%; cursor: crosshair }
+#conv { aspect-ratio: 16 / 9; max-width: 100% }
+.intro { display: grid; gap: 4px; padding-block: 10px }
+.main { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(0, 0.56fr); gap: 18px; align-items: start }
+.leftcol, .stack { display: grid; gap: 18px; align-content: start; min-width: 0 }
+.side { display: grid; gap: 10px; align-content: start }
+.side .methods { grid-template-columns: minmax(0, 1fr); gap: 4px } .side .chip { padding: 4px 9px } .side fieldset { gap: 4px }
+.grouplabel { font-size: 0.78rem; color: var(--muted); margin: 4px 0 0 }
+.errbar { flex-wrap: nowrap } .errbar select { flex: 1 1 auto; min-width: 0 } .errbar .check, .errbar .section-label { flex: none; white-space: nowrap }
+.lower { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 18px; align-items: start }
+.defs { display: grid; gap: 6px; font-size: 0.86rem }
+.defs .name { font-weight: 600 }
+.defs .eq { margin-top: 0; font-family: var(--body); font-size: 0.86rem }
+.diffs { display: grid; gap: 2px; font-size: 0.85rem; margin-top: 6px }
+@media (max-width: 1180px) { .main { grid-template-columns: repeat(2, minmax(0, 1fr)) } .side { grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)) } .lower { grid-template-columns: minmax(0, 1fr) } }
+@media (max-width: 760px) { .main, .side { grid-template-columns: minmax(0, 1fr) } .wrap { padding-inline: 16px } }
+</style>
+
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Motion from Sensor Data</h1>
+      <p class="sub">A phone rides an elevator or a train. Integrate its accelerometer to get speed and position; differentiate its GPS positions to get speed and acceleration.</p>
+    </div>
+    <p class="sub mono" id="status">ready</p>
+  </header>
+
+  <div class="panel intro">
+    <div class="note" id="scennote" style="margin:0"></div>
+    <div class="note" style="color:var(--muted)">The true motion is known, so every error can be measured. Accelerometer: samples of a(t) every h seconds, with noise σ<sub>a</sub> and a constant bias b. GPS: samples of x(t) every h<sub>g</sub> seconds, with noise σ<sub>x</sub>. Click a time chart to move the time t.</div>
+  </div>
+
+  <div class="main">
+    <div class="leftcol">
+      <div class="panel">
+        <p class="section-label" id="ridelabel">The ride</p>
+        <canvas id="ride" aria-label="The true position of the elevator or train and each method's estimate at time t"></canvas>
+        <div class="diffs mono" id="ridediffs"></div>
+      </div>
+      <div class="panel settings">
+        <div>
+          <p class="section-label">Playback</p>
+          <div class="play">
+            <button class="primary" id="playbtn">Play</button>
+            <button id="resetbtn">Reset</button>
+            <button id="reseed">New random noise</button>
+            <button id="csvbtn">Save the estimates (CSV)</button>
+          </div>
+          <div class="row" style="margin-top:8px"><label for="tseek">time t</label><span class="val" id="tseekval"></span><input type="range" id="tseek" min="0" max="110" step="0.01" value="0"></div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="toolbar errbar">
+          <p class="section-label">Convergence</p>
+          <select id="convkind" aria-label="Convergence plot">
+            <option value="int">integration: max position error vs sample interval h</option>
+            <option value="diff">differentiation: RMS speed error vs step H</option>
+            <option value="diffa">differentiation: RMS acceleration error vs step H</option>
+          </select>
+        </div>
+        <canvas id="conv" aria-label="Error of each method against the sample interval or the difference step, log-log"></canvas>
+        <div class="legendline" id="convlegend"></div>
+        <div class="note" id="convnote" style="color:var(--muted);font-size:0.82rem"></div>
+      </div>
+    </div>
+    <div class="stack">
+      <div class="panel">
+        <div class="toolbar">
+          <select id="qty" aria-label="Quantity plotted against time">
+            <option value="x">position x(t)</option>
+            <option value="v">speed v(t)</option>
+            <option value="a">acceleration a(t)</option>
+          </select>
+          <select id="zoom" aria-label="Time window">
+            <option value="all">whole ride</option>
+            <option value="10">±10 s around t</option>
+            <option value="2">±2 s around t</option>
+          </select>
+        </div>
+        <canvas id="series" aria-label="The chosen quantity against time: true value, measurements and each method. Click to move the time t."></canvas>
+        <div class="legendline" id="serieslegend"></div>
+        <div class="note" id="seriesnote" style="color:var(--muted);font-size:0.82rem"></div>
+      </div>
+      <div class="panel">
+        <div class="toolbar errbar">
+          <p class="section-label">Error vs time</p>
+          <select id="errkind" aria-label="Error plotted">
+            <option value="x">position error (m)</option>
+            <option value="v">speed error (m/s)</option>
+            <option value="a">acceleration error (m/s²)</option>
+          </select>
+          <label class="check"><input type="checkbox" id="logy" checked> log scale</label>
+        </div>
+        <canvas id="err" aria-label="Error of each method against time. Click to move the time t."></canvas>
+        <div class="legendline" id="errlegend"></div>
+      </div>
+    </div>
+    <div class="panel side settings">
+      <div>
+        <p class="section-label">Scenario</p>
+        <select id="scen" aria-label="Scenario"></select>
+      </div>
+      <div>
+        <p class="section-label">Methods</p>
+        <p class="grouplabel">integrate the accelerometer</p>
+        <div class="methods" id="methods_int"></div>
+        <p class="grouplabel">differentiate the GPS positions</p>
+        <div class="methods" id="methods_diff"></div>
+      </div>
+      <fieldset>
+        <legend>Ride</legend>
+        <select id="prof" aria-label="Ride"><option value="elevator">elevator, 10 floors (20 s)</option><option value="train">train between two stations (110 s)</option></select>
+      </fieldset>
+      <fieldset>
+        <legend>Accelerometer</legend>
+        <div class="row"><label for="h">sample interval h</label><select id="h" style="width:auto">
+          <option value="0.005">0.005 s (200 Hz)</option><option value="0.01">0.01 s (100 Hz)</option><option value="0.02">0.02 s (50 Hz)</option><option value="0.05">0.05 s (20 Hz)</option>
+          <option value="0.1">0.1 s (10 Hz)</option><option value="0.2">0.2 s (5 Hz)</option><option value="0.5">0.5 s (2 Hz)</option><option value="1">1 s (1 Hz)</option></select></div>
+        <div class="row"><label for="anoise">noise σ<sub>a</sub></label><span class="val" id="anoiseval"></span><input type="range" id="anoise" min="0" max="5" step="1" value="0"></div>
+        <div class="row"><label for="bias">bias b</label><span class="val" id="biasval"></span><input type="range" id="bias" min="0" max="5" step="1" value="0"></div>
+      </fieldset>
+      <fieldset>
+        <legend>GPS and the difference step</legend>
+        <div class="row"><label for="hg">sample interval h<sub>g</sub></label><select id="hg" style="width:auto">
+          <option value="0.1">0.1 s</option><option value="0.2">0.2 s</option><option value="0.5">0.5 s</option><option value="1">1 s</option><option value="2">2 s</option></select></div>
+        <div class="row"><label for="xnoise">noise σ<sub>x</sub></label><span class="val" id="xnoiseval"></span><input type="range" id="xnoise" min="0" max="6" step="1" value="0"></div>
+        <div class="row"><label for="k">step H = k h<sub>g</sub></label><span class="val" id="kval"></span><input type="range" id="k" min="1" max="40" step="1" value="1"></div>
+      </fieldset>
+      <label class="check"><input type="checkbox" id="showraw" checked> show the measurements</label>
+    </div>
+  </div>
+
+  <div class="lower">
+    <div class="panel">
+      <p class="section-label" id="readlabel">Readout: errors over the whole ride</p>
+      <div class="tablewrap"><table>
+        <thead><tr><th>method</th><th>from</th><th class="num" title="largest position error over the ride">max |x error|</th><th class="num" title="position error at the end of the ride">x error at end</th><th class="num" title="RMS speed error over the ride">v RMS error</th><th class="num" title="RMS acceleration error over the ride">a RMS error</th></tr></thead>
+        <tbody id="readout"></tbody>
+      </table></div>
+      <div class="note" style="color:var(--muted);font-size:0.82rem">Errors at the method's own sample times. The difference methods have no value near the ends of the ride, where their stencil would leave the data. Bold green: the smallest error among the methods shown.</div>
+    </div>
+    <div class="panel">
+      <p class="section-label">Methods</p>
+      <div class="defs" id="formula"></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <p class="section-label">Try this</p>
+    <ol class="try" id="try"><li><b>Order of accuracy.</b> In “Elevator ride” (h = 0.1 s) the largest position error is 0.250 m for the rectangle rule, 1.67 mm for the trapezoid rule and 0.023 mm for Simpson. Set h = 0.05 s: 0.125 m, 0.42 mm and 0.0015 mm. Halving h divides the errors by 2, 4 and 16, as the convergence plot shows (slopes 1, 2 and 4). At h = 0.5 s Simpson is worse than the trapezoid rule (0.062 m against 0.044 m): the jerk lasts about 0.3 s, and a high-order rule helps only once h resolves it.</li>
+<li><b>Errors that cancel.</b> Same scenario: the rectangle rule is 0.25 m off at t = 5 s but only 1.5 µm off at the end. The rule lags while the elevator speeds up and gains it back while it slows down. Do not judge a rule by its final value alone.</li>
+<li><b>Bias beats the rule.</b> Choose “Train ride”. With a bias of 0.02 m/s², the position is 122 m off at station B for both the trapezoid rule and Simpson, close to b T²/2 = 121 m. The rule does not matter: the error is in the data. Set the bias to 0: the noise σₐ = 0.02 m/s² alone leaves about 1.4 m. Noise averages out when integrated, but a constant bias adds up, which is why phones cannot track position from the accelerometer alone.</li>
+<li><b>The best step.</b> Choose “Speed from noisy GPS” (one position per second, σₓ = 1 m). With H = 1 s the speed error is 1.56 m/s (forward) and 0.71 m/s (central). The smallest errors are at H = 2 s for the forward difference (0.95 m/s) and at H = 3 s for the central difference (0.31 m/s). Set the noise to 0: now H = 1 s is the best step, with 0.29 m/s (forward) and 0.018 m/s (central), the O(H) and O(H²) truncation errors.</li>
+<li><b>Second derivatives amplify noise twice.</b> Choose “Acceleration from GPS” (five positions per second, σₓ = 0.5 m) and set k = 1 (H = 0.2 s): the acceleration error is 29.6 m/s², three times g, from position errors of half a metre. With k = 10 (H = 2 s) it is 0.32 m/s² for the central difference and 0.19 m/s² for local least squares. The best steps are H = 4 s (central, 0.095 m/s²) and H = 3.6 s (least squares, 0.063 m/s²): the least-squares parabola uses all 2k + 1 positions in the window, not just three.</li>
+<li><b>Integrate or differentiate?</b> Choose “Integrate or differentiate?”. The speed from the accelerometer has an RMS error of 0.038 m/s, and from the GPS 0.20 m/s (central) and 0.14 m/s (least squares). The position is the other way round: integrating the accelerometer drifts to 3.6 m, while the GPS stays within 1.5 m. Navigation systems combine the two sensors, using the GPS to correct the drift (a Kalman filter).</li>
+</ol>
+  </div>
+</div>
+
+<script>
+// ---------------------------------------------------------------- the true motion
+// a(t) = Σ A/2 [tanh((t − t₁)/w) − tanh((t − t₂)/w)]: smooth pulses (accelerate, cruise, brake). v(t) is exact (log cosh);
+// x(t) = ∫ v by composite Simpson on a 1 ms grid (error far below anything shown).
+const PROFILES = {
+  elevator: { T: 20, label: "elevator", start: "lobby", end: "floor 10", axis: "height (m)", pulses: [[1.0, 2, 4.5, 0.3], [-1.0, 14.5, 17, 0.3]] },
+  train: { T: 110, label: "train", start: "station A", end: "station B", axis: "distance (m)", pulses: [[1.0, 10, 30, 1.0], [-1.0, 80, 100, 1.0]] },
+};
+const lncosh = u => { const a = Math.abs(u); return a + Math.log1p(Math.exp(-2 * a)) - Math.LN2; };
+function makeTruth(P) {
+  const acc = t => P.pulses.reduce((s, [A, t1, t2, w]) => s + A / 2 * (Math.tanh((t - t1) / w) - Math.tanh((t - t2) / w)), 0);
+  const v0 = P.pulses.reduce((s, [A, t1, t2, w]) => s + A / 2 * w * (lncosh(-t1 / w) - lncosh(-t2 / w)), 0);
+  const vel = t => P.pulses.reduce((s, [A, t1, t2, w]) => s + A / 2 * w * (lncosh((t - t1) / w) - lncosh((t - t2) / w)), 0) - v0;
+  const dt = 0.001, n = Math.round(P.T / dt), X = new Float64Array(n + 1);
+  // cumulative Simpson: at even points composite Simpson; at odd points add the quadratic through the next pair
+  for (let i = 2; i <= n; i += 2) X[i] = X[i - 2] + dt / 3 * (vel((i - 2) * dt) + 4 * vel((i - 1) * dt) + vel(i * dt));
+  for (let i = 1; i <= n; i += 2) X[i] = i + 1 <= n ? X[i - 1] + dt / 12 * (5 * vel((i - 1) * dt) + 8 * vel(i * dt) - vel((i + 1) * dt))
+                                                    : X[i - 1] + dt / 12 * (-vel((i - 2) * dt) + 8 * vel((i - 1) * dt) + 5 * vel(i * dt));
+  const pos = t => { const u = t / dt, i = Math.max(0, Math.min(n - 1, Math.floor(u))), f = u - i; return X[i] + f * (X[i + 1] - X[i]); };
+  return { T: P.T, acc, vel, pos, xend: X[n], vmax: Math.max(...Array.from({ length: 201 }, (_, i) => vel(i * P.T / 200))) };
+}
+
+// ---------------------------------------------------------------- methods
+const METHODS = [
+  { id: "rect", kind: "int", name: "Rectangle (left)", color: "--m-rect", order: 1,
+    def: "v<sub>i+1</sub> = v<sub>i</sub> + h a<sub>i</sub>, then x<sub>i+1</sub> = x<sub>i</sub> + h v<sub>i</sub>. Error O(h): each step misses the change over the interval." },
+  { id: "trap", kind: "int", name: "Trapezoid", color: "--m-trap", order: 2,
+    def: "v<sub>i+1</sub> = v<sub>i</sub> + (h/2)(a<sub>i</sub> + a<sub>i+1</sub>), the same for x. Error O(h²). This is scipy.integrate.cumulative_trapezoid." },
+  { id: "simp", kind: "int", name: "Simpson (cumulative)", color: "--m-simp", order: 4,
+    def: "At even samples composite Simpson, (h/3)(f<sub>0</sub> + 4f<sub>1</sub> + 2f<sub>2</sub> + … + f<sub>2m</sub>); at odd samples add (h/12)(5f<sub>2m</sub> + 8f<sub>2m+1</sub> − f<sub>2m+2</sub>), the integral of the parabola through three samples over the first interval. Error O(h⁴), as scipy.integrate.cumulative_simpson." },
+  { id: "fwd", kind: "diff", name: "Forward difference", color: "--m-fwd",
+    def: "v ≈ (x<sub>j+k</sub> − x<sub>j</sub>)/H and a ≈ (x<sub>j+2k</sub> − 2x<sub>j+k</sub> + x<sub>j</sub>)/H², H = k h<sub>g</sub>. Truncation error O(H); noise error about √2 σ<sub>x</sub>/H for v." },
+  { id: "cen", kind: "diff", name: "Central difference", color: "--m-cen",
+    def: "v ≈ (x<sub>j+k</sub> − x<sub>j−k</sub>)/2H and a ≈ (x<sub>j+k</sub> − 2x<sub>j</sub> + x<sub>j−k</sub>)/H². Truncation error O(H²) (H² x‴/6 for v); noise error about σ<sub>x</sub>/(√2 H) for v and 2σ<sub>x</sub>/H² for a." },
+  { id: "sg", kind: "diff", name: "Local least squares", color: "--m-sg",
+    def: "Fit a parabola c₀ + c₁i + c₂i² to the 2k + 1 samples x<sub>j−k</sub>, …, x<sub>j+k</sub> by least squares (Savitzky–Golay): x ≈ c₀, v ≈ c₁/h<sub>g</sub>, a ≈ 2c₂/h<sub>g</sub>². Uses every sample in the window, so the noise averages out; for k = 1 it is the central difference." },
+];
+const ANOISE = [0, 0.005, 0.02, 0.05, 0.1, 0.3], BIAS = [0, 0.002, 0.005, 0.01, 0.02, 0.05], XNOISE = [0, 0.01, 0.1, 0.5, 1, 2, 5];
+const HS = [1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01, 0.005];
+
+// ---------------------------------------------------------------- scenarios
+const SCEN = {
+  elevator: { label: "Elevator ride: rectangle, trapezoid and Simpson", prof: "elevator", on: ["rect", "trap", "simp"], h: "0.1", an: 0, b: 0, hg: "1", xn: 0, k: 1, qty: "v", err: "x", conv: "int", zoom: "all", t: 5,
+    note: "An elevator rises 10 floors (about 31 m) in 20 s. The accelerometer is perfect: no noise, no bias. Integrate a(t) twice with three rules and compare how fast the error falls as the sample interval h shrinks." },
+  bias: { label: "Train ride: a tiny bias makes the position drift", prof: "train", on: ["trap", "simp"], h: "0.02", an: 2, b: 4, hg: "1", xn: 0, k: 1, qty: "x", err: "x", conv: "int", zoom: "all", t: 110,
+    note: "A train runs 1.4 km between two stations in 110 s. The phone's accelerometer has noise σₐ = 0.02 m/s² and a bias of 0.02 m/s² (0.2% of g, typical for a phone). Integrating twice turns the constant bias into a position error b t²/2." },
+  gps: { label: "Speed from noisy GPS: choosing the step", prof: "train", on: ["fwd", "cen"], h: "0.02", an: 0, b: 0, hg: "1", xn: 4, k: 1, qty: "v", err: "v", conv: "diff", zoom: "all", t: 20,
+    note: "The same train, on an elevated line with GPS: one position per second with noise σₓ = 1 m. Differentiate the positions to get the speed. Move the step H = k h_g and watch the error: too small and the noise wins, too large and the truncation error wins." },
+  smooth: { label: "Acceleration from GPS: second differences vs smoothing", prof: "train", on: ["cen", "sg"], h: "0.02", an: 0, b: 0, hg: "0.2", xn: 3, k: 10, qty: "a", err: "a", conv: "diffa", zoom: "all", t: 20,
+    note: "Five GPS positions per second with σₓ = 0.5 m. A second difference divides the noise by H², so the acceleration from raw differences is useless at small steps. A least-squares parabola through all 2k + 1 samples averages the noise first." },
+  compare: { label: "Integrate or differentiate? Speed from both sensors", prof: "train", on: ["trap", "cen", "sg"], h: "0.02", an: 3, b: 0, hg: "1", xn: 3, k: 3, qty: "v", err: "v", conv: "diff", zoom: "10", t: 50,
+    note: "Two ways to get the speed: integrate the accelerometer (σₐ = 0.05 m/s², no bias) or differentiate the GPS (σₓ = 0.5 m). Integration smooths the noise; differentiation amplifies it. Heath §8.6: differentiation is ill-conditioned, integration is well conditioned." },
+};
+
+// ---------------------------------------------------------------- state and helpers
+const $ = id => document.getElementById(id);
+const S = { scen: "elevator", seed: 1, t: 0, playing: false, last: 0, tru: null, acc: null, gps: null, est: {}, stats: {}, fine: null, conv: null };
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const fmt = (v, d = 3) => v === null || !isFinite(v) ? "–" : v === 0 ? "0" : (Math.abs(v) >= 1e5 || Math.abs(v) < 1e-3) ? v.toExponential(d - 1).replace("e", "·10^").replace(/\^(-?\d+)/, (m, e) => sup(e)) : v.toPrecision(d);
+const sup = e => String(e).replace(/-/g, "⁻").replace(/\d/g, d => "⁰¹²³⁴⁵⁶⁷⁸⁹"[d]);
+const fu = (v, u) => v === null || !isFinite(v) ? "–" : `${fmt(v)} ${u}`;
+const selected = () => METHODS.filter(m => $("m_" + m.id).checked);
+function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function gauss(r) { let u = 0; while (u === 0) u = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * r()); }
+
+// ---------------------------------------------------------------- sensors
+function sampleAcc(tru, h, sa, b, seed) {
+  const n = Math.round(tru.T / h), r = rng(seed * 7919 + Math.round(1 / h)), t = new Float64Array(n + 1), a = new Float64Array(n + 1);
+  for (let i = 0; i <= n; i++) { t[i] = i * h; a[i] = tru.acc(t[i]) + b + sa * gauss(r); }
+  return { h, t, a };
+}
+function sampleGps(tru, hg, sx, seed) {
+  const n = Math.round(tru.T / hg), r = rng(seed * 104729 + Math.round(10 / hg)), t = new Float64Array(n + 1), x = new Float64Array(n + 1);
+  for (let j = 0; j <= n; j++) { t[j] = j * hg; x[j] = tru.pos(t[j]) + sx * gauss(r); }
+  return { hg, t, x };
+}
+
+// ---------------------------------------------------------------- integration rules (cumulative, F₀ = 0)
+function cumInt(f, h, rule) {
+  const n = f.length - 1, F = new Float64Array(n + 1);
+  if (rule === "rect") { for (let i = 0; i < n; i++) F[i + 1] = F[i] + h * f[i]; return F; }
+  if (rule === "trap" || n < 2) { for (let i = 0; i < n; i++) F[i + 1] = F[i] + h / 2 * (f[i] + f[i + 1]); return F; }
+  for (let i = 2; i <= n; i += 2) F[i] = F[i - 2] + h / 3 * (f[i - 2] + 4 * f[i - 1] + f[i]);
+  for (let i = 1; i <= n; i += 2) F[i] = i + 1 <= n ? F[i - 1] + h / 12 * (5 * f[i - 1] + 8 * f[i] - f[i + 1])
+                                                    : F[i - 1] + h / 12 * (-f[i - 2] + 8 * f[i - 1] + 5 * f[i]);
+  return F;
+}
+function integrate(acc, rule) {
+  const v = cumInt(acc.a, acc.h, rule), x = cumInt(v, acc.h, rule);     // starts at rest at x = 0
+  return { t: acc.t, x, v, a: acc.a };
+}
+
+// ---------------------------------------------------------------- difference formulas (NaN where the stencil leaves the data)
+function differentiate(gps, rule, k) {
+  const { x: X, hg } = gps, n = X.length - 1, H = k * hg, x = new Float64Array(n + 1).fill(NaN), v = new Float64Array(n + 1).fill(NaN), a = new Float64Array(n + 1).fill(NaN);
+  if (rule === "fwd") for (let j = 0; j <= n; j++) { x[j] = X[j]; if (j + k <= n) v[j] = (X[j + k] - X[j]) / H; if (j + 2 * k <= n) a[j] = (X[j + 2 * k] - 2 * X[j + k] + X[j]) / (H * H); }
+  else if (rule === "cen") for (let j = 0; j <= n; j++) { x[j] = X[j]; if (j - k >= 0 && j + k <= n) { v[j] = (X[j + k] - X[j - k]) / (2 * H); a[j] = (X[j + k] - 2 * X[j] + X[j - k]) / (H * H); } }
+  else {   // least-squares parabola over i = −k … k (Savitzky–Golay)
+    const m = 2 * k + 1; let S2 = 0, S4 = 0; for (let i = -k; i <= k; i++) { S2 += i * i; S4 += i ** 4; }
+    const den = S4 - S2 * S2 / m;
+    for (let j = k; j + k <= n; j++) {
+      let s0 = 0, s1 = 0, s2 = 0; for (let i = -k; i <= k; i++) { const y = X[j + i]; s0 += y; s1 += i * y; s2 += (i * i - S2 / m) * y; }
+      const c1 = s1 / S2, c2 = s2 / den, c0 = (s0 - c2 * S2) / m;
+      x[j] = c0; v[j] = c1 / hg; a[j] = 2 * c2 / (hg * hg);
+    }
+  }
+  return { t: gps.t, x, v, a };
+}
+
+// ---------------------------------------------------------------- errors
+function errStats(E, tru) {
+  let xmax = 0, xend = null, vs = 0, vn = 0, as = 0, an = 0; const ex = [], ev = [], ea = [];
+  for (let i = 0; i < E.t.length; i++) {
+    const t = E.t[i], dx = E.x[i] - tru.pos(t), dv = E.v[i] - tru.vel(t), da = E.a[i] - tru.acc(t);
+    ex.push(dx); ev.push(dv); ea.push(da);
+    if (isFinite(dx)) { xmax = Math.max(xmax, Math.abs(dx)); xend = Math.abs(dx); }
+    if (isFinite(dv)) { vs += dv * dv; vn++; } if (isFinite(da)) { as += da * da; an++; }
+  }
+  return { ex, ev, ea, xmax, xend, vrms: vn ? Math.sqrt(vs / vn) : null, arms: an ? Math.sqrt(as / an) : null };
+}
+function settings() {
+  return { h: +$("h").value, sa: ANOISE[+$("anoise").value], b: BIAS[+$("bias").value], hg: +$("hg").value, sx: XNOISE[+$("xnoise").value], k: +$("k").value };
+}
+function rebuild() {
+  const P = PROFILES[$("prof").value]; if (!S.tru || S.tru.P !== P) { S.tru = makeTruth(P); S.tru.P = P; }
+  const st = settings(), tru = S.tru;
+  S.acc = sampleAcc(tru, st.h, st.sa, st.b, S.seed); S.gps = sampleGps(tru, st.hg, st.sx, S.seed);
+  for (const m of METHODS) { const E = m.kind === "int" ? integrate(S.acc, m.id) : differentiate(S.gps, m.id, st.k); S.est[m.id] = E; S.stats[m.id] = errStats(E, tru); }
+  const nf = 1200, ft = Array.from({ length: nf + 1 }, (_, i) => i * tru.T / nf);
+  S.fine = { t: ft, x: ft.map(tru.pos), v: ft.map(tru.vel), a: ft.map(tru.acc) };
+  convergence(); S.t = Math.min(S.t, tru.T); drawAll();
+}
+function convergence() {
+  const st = settings(), tru = S.tru, C = { int: {}, diff: {}, diffa: {} };
+  for (const m of METHODS.filter(m => m.kind === "int")) C.int[m.id] = HS.map(h => errStats(integrate(sampleAcc(tru, h, st.sa, st.b, S.seed), m.id), tru).xmax);
+  const ks = Array.from({ length: 40 }, (_, i) => i + 1); C.ks = ks;
+  for (const m of METHODS.filter(m => m.kind === "diff")) { const r = ks.map(k => errStats(differentiate(S.gps, m.id, k), tru)); C.diff[m.id] = r.map(s => s.vrms); C.diffa[m.id] = r.map(s => s.arms); }
+  S.conv = C;
+}
+
+// ---------------------------------------------------------------- controls
+function buildControls() {
+  $("scen").innerHTML = Object.entries(SCEN).map(([k, s]) => `<option value="${k}">${s.label}</option>`).join("");
+  const chip = m => `<label class="chip" style="--chip: var(${m.color})"><input type="checkbox" id="m_${m.id}"><span class="sw"></span>${m.name}</label>`;
+  $("methods_int").innerHTML = METHODS.filter(m => m.kind === "int").map(chip).join("");
+  $("methods_diff").innerHTML = METHODS.filter(m => m.kind === "diff").map(chip).join("");
+  $("formula").innerHTML = METHODS.map(m => `<div><span class="name" style="--chip: var(${m.color})"><span class="sw"></span>${m.name}</span><div class="eq">${m.def}</div></div>`).join("");
+  $("scen").addEventListener("change", e => { location.hash = e.target.value; loadScenario(e.target.value); });
+  for (const m of METHODS) $("m_" + m.id).addEventListener("change", drawAll);
+  for (const id of ["anoise", "bias", "xnoise", "k"]) $(id).addEventListener("input", () => { syncLabels(); rebuild(); });
+  for (const id of ["h", "hg", "prof"]) $(id).addEventListener("change", () => { syncLabels(); rebuild(); });
+  $("reseed").addEventListener("click", () => { S.seed++; rebuild(); });
+  for (const id of ["qty", "errkind", "logy", "zoom", "showraw", "convkind"]) $(id).addEventListener("change", drawAll);
+  $("tseek").addEventListener("input", e => { pause(); S.t = +e.target.value; drawAll(); });
+  $("playbtn").addEventListener("click", () => S.playing ? pause() : play());
+  $("resetbtn").addEventListener("click", () => { pause(); S.t = 0; drawAll(); });
+  $("csvbtn").addEventListener("click", saveCSV);
+  for (const id of ["series", "err"]) {
+    const c = $(id); let down = false;
+    const go = e => { const r = c.getBoundingClientRect(), L = c._axis; if (!L) return; const x = (e.clientX - r.left) * (window.devicePixelRatio || 1);
+      S.t = Math.min(S.tru.T, Math.max(0, L.t0 + (x - L.x0) / L.w * (L.t1 - L.t0))); pause(); drawAll(); };
+    c.addEventListener("pointerdown", e => { down = true; c.setPointerCapture(e.pointerId); go(e); });
+    c.addEventListener("pointermove", e => { if (down) go(e); });
+    c.addEventListener("pointerup", () => { down = false; });
+  }
+  window.addEventListener("keydown", e => { if (e.key === " " && !/INPUT|SELECT|BUTTON/.test(document.activeElement.tagName)) { e.preventDefault(); S.playing ? pause() : play(); } });
+}
+function syncLabels() {
+  const sa = ANOISE[+$("anoise").value], b = BIAS[+$("bias").value], sx = XNOISE[+$("xnoise").value], k = +$("k").value, hg = +$("hg").value;
+  $("anoiseval").textContent = sa ? `${sa} m/s²` : "0"; $("biasval").textContent = b ? `${b} m/s²` : "0";
+  $("xnoiseval").textContent = sx ? (sx < 1 ? `${sx * 100} cm` : `${sx} m`) : "0"; $("kval").textContent = `k = ${k}, H = ${+(k * hg).toPrecision(3)} s`;
+  $("tseek").max = PROFILES[$("prof").value].T;
+}
+function loadScenario(key) {
+  const sc = SCEN[key]; S.scen = key; S.seed = 1; pause();
+  for (const m of METHODS) $("m_" + m.id).checked = sc.on.includes(m.id);
+  $("prof").value = sc.prof; $("h").value = sc.h; $("anoise").value = sc.an; $("bias").value = sc.b; $("hg").value = sc.hg; $("xnoise").value = sc.xn; $("k").value = sc.k;
+  $("qty").value = sc.qty; $("errkind").value = sc.err; $("convkind").value = sc.conv; $("zoom").value = sc.zoom;
+  $("scen").value = key; $("scennote").textContent = sc.note;
+  S.t = sc.t; syncLabels(); rebuild();
+}
+function play() { if (S.t >= S.tru.T) S.t = 0; S.playing = true; S.last = performance.now(); $("playbtn").textContent = "Pause"; requestAnimationFrame(frame); }
+function pause() { S.playing = false; $("playbtn").textContent = "Play"; }
+function frame(now) {
+  if (!S.playing) return;
+  const z = $("zoom").value, rate = z === "all" ? S.tru.T / 12 : z === "10" ? 2 : 0.5;     // seconds of ride per second of playback
+  S.t = Math.min(S.tru.T, S.t + rate * (now - S.last) / 1000); S.last = now;
+  drawAll(); if (S.t >= S.tru.T) pause(); else requestAnimationFrame(frame);
+}
+function saveCSV() {
+  const ms = selected(); if (!ms.length) return;
+  const rows = []; for (const m of ms) { const E = S.est[m.id];
+    for (let i = 0; i < E.t.length; i++) rows.push([m.id, E.t[i].toFixed(3), E.x[i], E.v[i], E.a[i], S.tru.pos(E.t[i]), S.tru.vel(E.t[i]), S.tru.acc(E.t[i])].map(v => typeof v === "number" ? (isFinite(v) ? +v.toPrecision(10) : "") : v).join(",")); }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["method,t_s,x_m,v_ms,a_ms2,true_x_m,true_v_ms,true_a_ms2\n" + rows.join("\n") + "\n"], { type: "text/csv" }));
+  a.download = `motion_${$("prof").value}_estimates.csv`; document.body.appendChild(a); a.click(); a.remove();
+}
+
+// ---------------------------------------------------------------- drawing helpers
+function fitCanvas(c) { const r = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } return dpr; }
+function niceStep(span, n) { const raw = span / n, p = 10 ** Math.floor(Math.log10(raw)), f = raw / p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; }
+const tickLab = v => Math.abs(v) >= 1e4 ? Math.round(v).toLocaleString("en-US") : +v.toPrecision(6) + "";
+const powLab = e => `10${sup(e)}`;
+function axes(c, x0, x1, lo, hi, { ylabel, xlabel, logx, logy } = {}) {
+  const dpr = fitCanvas(c), ctx = c.getContext("2d"), W = c.width, H = c.height;
+  const padL = 58 * dpr, padR = 10 * dpr, padT = 10 * dpr, padB = 30 * dpr, w = W - padL - padR, h = H - padT - padB;
+  ctx.clearRect(0, 0, W, H);
+  const fx = v => logx ? Math.log10(v) : v, fy = v => logy ? Math.log10(v) : v;
+  const X = v => padL + (fx(v) - fx(x0)) / (fx(x1) - fx(x0)) * w, Y = v => padT + (fy(hi) - fy(v)) / (fy(hi) - fy(lo) || 1) * h;
+  c._axis = { x0: padL, w, t0: x0, t1: x1 };
+  ctx.strokeStyle = css("--grid"); ctx.lineWidth = 1 * dpr; ctx.font = `${10 * dpr}px ${css("--mono")}`; ctx.fillStyle = css("--muted");
+  const vline = (x, lab) => { ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + h); ctx.stroke(); ctx.textAlign = "center"; ctx.fillText(lab, Math.min(Math.max(x, padL + 8 * dpr), W - 16 * dpr), H - 14 * dpr); };
+  if (logx) { for (let e = Math.ceil(Math.log10(x0) - 1e-9); e <= Math.log10(x1) + 1e-9; e++) vline(X(10 ** e), powLab(e)); }
+  else { const st = niceStep(x1 - x0, 6); for (let v = Math.ceil(x0 / st) * st; v <= x1 + 1e-9; v += st) vline(X(v), tickLab(v)); }
+  ctx.textAlign = "right";
+  const hline = (y, lab) => { ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + w, y); ctx.stroke(); ctx.fillText(lab, padL - 6 * dpr, y + 3 * dpr); };
+  if (logy) { const e0 = Math.ceil(Math.log10(lo) - 1e-9), e1 = Math.floor(Math.log10(hi) + 1e-9), stp = Math.max(1, Math.ceil((e1 - e0) / 7)); for (let e = e0; e <= e1; e += stp) hline(Y(10 ** e), powLab(e)); }
+  else { const st = niceStep(hi - lo, 5); for (let v = Math.ceil(lo / st) * st; v <= hi + 1e-9; v += st) hline(Y(v), tickLab(Math.abs(v) < st * 1e-6 ? 0 : v)); }
+  ctx.textAlign = "left"; ctx.fillText(ylabel || "", padL + 6 * dpr, padT + 12 * dpr);
+  if (xlabel) { ctx.textAlign = "right"; ctx.fillText(xlabel, padL + w, H - 2 * dpr); }
+  ctx.strokeStyle = css("--line"); ctx.strokeRect(padL, padT, w, h);
+  return { ctx, dpr, X, Y, padL, padT, w, h, W, H, x0, x1, lo, hi, logy };
+}
+function curve(A, xs, ys, color, width, { dash, step = 1 } = {}) {
+  const { ctx, dpr, X, Y, padL, padT, w, h, x0, x1, lo, hi } = A; ctx.save(); ctx.beginPath(); ctx.rect(padL, padT, w, h); ctx.clip();
+  ctx.strokeStyle = color; ctx.lineWidth = width * dpr; ctx.setLineDash(dash ? [5 * dpr, 4 * dpr] : []); ctx.lineJoin = "round"; ctx.beginPath();
+  const span = x1 - x0; let pen = false;
+  for (let k = 0; k < xs.length; k += step) {
+    const v = ys[k]; if (!isFinite(v) || xs[k] < x0 - span * 0.02 || xs[k] > x1 + span * 0.02) { pen = false; continue; }
+    const vv = A.logy ? Math.min(Math.max(v, lo), hi) : Math.min(Math.max(v, lo - (hi - lo)), hi + (hi - lo));
+    pen ? ctx.lineTo(X(xs[k]), Y(vv)) : ctx.moveTo(X(xs[k]), Y(vv)); pen = true;
+  }
+  ctx.stroke(); ctx.restore();
+}
+function dots(A, xs, ys, color, r) {
+  const { ctx, dpr, X, Y, padL, padT, w, h, x0, x1 } = A; ctx.save(); ctx.beginPath(); ctx.rect(padL, padT, w, h); ctx.clip(); ctx.fillStyle = color;
+  for (let k = 0; k < xs.length; k++) { if (xs[k] < x0 || xs[k] > x1 || !isFinite(ys[k])) continue; ctx.beginPath(); ctx.arc(X(xs[k]), Y(ys[k]), r * dpr, 0, 2 * Math.PI); ctx.fill(); }
+  ctx.restore();
+}
+function nowLine(A) { const { ctx, X, padT, h } = A; ctx.strokeStyle = css("--ink"); ctx.globalAlpha = 0.5; ctx.lineWidth = 1 * A.dpr; ctx.beginPath(); ctx.moveTo(X(S.t), padT); ctx.lineTo(X(S.t), padT + h); ctx.stroke(); ctx.globalAlpha = 1; }
+function twin() { const z = $("zoom").value, T = S.tru.T; if (z === "all") return [0, T]; const d = +z; let a = S.t - d, b = S.t + d; if (a < 0) { b -= a; a = 0; } if (b > T) { a -= b - T; b = T; } return [Math.max(0, a), Math.min(T, b)]; }
+const stepFor = (n, t0, t1, T) => Math.max(1, Math.floor(n * (t1 - t0) / T / 3000));
+function interpAt(E, key, t) {   // linear interpolation of a method's samples at time t (null where undefined)
+  const dt = E.t[1] - E.t[0], u = t / dt, i = Math.max(0, Math.min(E.t.length - 2, Math.floor(u))), f = u - i, a = E[key][i], b = E[key][i + 1];
+  const v = a + f * (b - a); return isFinite(v) ? v : (f < 0.5 && isFinite(a) ? a : isFinite(b) && f >= 0.5 ? b : null);
+}
+
+// ---------------------------------------------------------------- drawing
+function drawRide() {
+  const c = $("ride"), dpr = fitCanvas(c), ctx = c.getContext("2d"), W = c.width, H = c.height, P = S.tru.P, xe = S.tru.xend, ms = selected();
+  ctx.clearRect(0, 0, W, H);
+  const L = 40 * dpr, R = W - 40 * dpr, yT = H * 0.58, X = x => L + (x / xe) * (R - L);
+  ctx.fillStyle = css("--shaft"); ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = css("--track"); ctx.lineWidth = 4 * dpr; ctx.beginPath(); ctx.moveTo(L - 20 * dpr, yT); ctx.lineTo(R + 20 * dpr, yT); ctx.stroke();
+  ctx.font = `${11 * dpr}px ${css("--body")}`; ctx.fillStyle = css("--muted"); ctx.textAlign = "center";
+  const nt = P === PROFILES.elevator ? 10 : 7;
+  for (let i = 0; i <= nt; i++) { const x = X(i * xe / nt); ctx.fillRect(x - 0.5 * dpr, yT + 4 * dpr, 1 * dpr, 6 * dpr); }
+  ctx.fillText(P.start, X(0), yT + 24 * dpr); ctx.fillText(P.end, X(xe), yT + 24 * dpr);
+  ctx.fillText(`${P.axis}: 0 to ${xe.toFixed(1)}`, (L + R) / 2, yT + 24 * dpr);
+  const xt = S.tru.pos(S.t);
+  ms.forEach((m, j) => { const xm = interpAt(S.est[m.id], "x", S.t); if (xm === null) return; const x = Math.min(R + 30 * dpr, Math.max(L - 30 * dpr, X(xm)));
+    ctx.fillStyle = css(m.color); ctx.beginPath(); const y = yT - 18 * dpr - j * 9 * dpr; ctx.moveTo(x, y + 8 * dpr); ctx.lineTo(x - 6 * dpr, y - 2 * dpr); ctx.lineTo(x + 6 * dpr, y - 2 * dpr); ctx.closePath(); ctx.fill(); });
+  ctx.fillStyle = css("--ink"); const bw = 22 * dpr; ctx.fillRect(X(xt) - bw / 2, yT - 8 * dpr, bw, 14 * dpr);
+  ctx.fillStyle = css("--muted"); ctx.textAlign = "left"; ctx.fillText(`t = ${S.t.toFixed(2)} s · true x = ${xt.toFixed(2)} m · v = ${S.tru.vel(S.t).toFixed(2)} m/s · a = ${S.tru.acc(S.t).toFixed(3)} m/s²`, 10 * dpr, 16 * dpr);
+  $("ridelabel").textContent = P === PROFILES.elevator ? "The ride: elevator (drawn sideways), true position (black) and estimates (triangles)" : "The ride: train, true position (black) and estimates (triangles)";
+  $("ridediffs").innerHTML = ms.map(m => { const E = S.est[m.id], xm = interpAt(E, "x", S.t), vm = interpAt(E, "v", S.t);
+    return `<span><span class="name" style="--chip: var(${m.color}); display:inline-flex"><span class="sw"></span>${m.name}</span>: x − true = ${xm === null ? "–" : fmt(xm - xt) + " m"}, v − true = ${vm === null ? "–" : fmt(vm - S.tru.vel(S.t)) + " m/s"}</span>`; }).join("");
+}
+function drawSeries() {
+  const q = $("qty").value, [t0, t1] = twin(), F = S.fine, ms = selected(), T = S.tru.T;
+  const inWin = t => t >= t0 && t <= t1; let lo = Infinity, hi = -Infinity;
+  F.t.forEach((t, k) => { if (inWin(t)) { lo = Math.min(lo, F[q][k]); hi = Math.max(hi, F[q][k]); } });
+  if (q !== "x") { const T2 = S.tru, f = { v: T2.vel, a: T2.acc }[q]; for (let t = t0; t <= t1; t += (t1 - t0) / 400) { lo = Math.min(lo, f(t)); hi = Math.max(hi, f(t)); } }
+  // include the estimates, but never let a noisy method squash the true curve: at most 1.5 spans beyond the true range
+  const minSpan = { x: 0.01 * S.tru.xend, v: 0.05 * S.tru.vmax, a: 0.2 }[q], span = Math.max(hi - lo, minSpan), mid = (hi + lo) / 2;
+  lo = Math.min(lo, mid - span / 2); hi = Math.max(hi, mid + span / 2); const cap0 = lo - 1.5 * span, cap1 = hi + 1.5 * span;
+  for (const m of ms) { const E = S.est[m.id]; for (let i = 0; i < E.t.length; i++) { const v = E[q][i]; if (E.t[i] >= t0 && E.t[i] <= t1 && isFinite(v)) { lo = Math.min(lo, Math.max(v, cap0)); hi = Math.max(hi, Math.min(v, cap1)); } } }
+  lo -= (hi - lo) * 0.04; hi += (hi - lo) * 0.04;
+  const lab = { x: "position x (m)", v: "speed v (m/s)", a: "acceleration a (m/s²)" }[q];
+  const A = axes($("series"), t0, t1, lo, hi, { ylabel: lab, xlabel: "t (s)" });
+  if ($("showraw").checked) {
+    if (q === "a") { const st = stepFor(S.acc.t.length, t0, t1, T); const xs = [], ys = []; for (let i = 0; i < S.acc.t.length; i += st) { xs.push(S.acc.t[i]); ys.push(S.acc.a[i]); } dots(A, xs, ys, css("--muted"), 1.6); }
+    if (q === "x") dots(A, S.gps.t, S.gps.x, css("--pt"), 2.4);
+  }
+  for (const m of ms) { const E = S.est[m.id]; curve(A, E.t, E[q], css(m.color), 2, { step: stepFor(E.t.length, t0, t1, T) }); }
+  const f = { x: S.tru.pos, v: S.tru.vel, a: S.tru.acc }[q], tt = Array.from({ length: 801 }, (_, i) => t0 + i * (t1 - t0) / 800);
+  curve(A, tt, tt.map(f), css("--ink"), 1.4, { dash: true });
+  nowLine(A);
+  $("serieslegend").innerHTML = `<span class="dash" style="--c: var(--ink)">true</span>` +
+    ($("showraw").checked && q === "a" ? `<span class="dot" style="--c: var(--muted)">accelerometer samples</span>` : "") + ($("showraw").checked && q === "x" ? `<span class="dot" style="--c: var(--pt)">GPS positions</span>` : "") +
+    ms.map(m => `<span style="--c: var(${m.color})">${m.name}</span>`).join("");
+  $("seriesnote").textContent = q === "x" ? "On this scale the errors are hard to see: use the error chart below, or the ride above." :
+    q === "a" ? "The integration methods use the accelerometer samples as they are; the difference methods estimate a(t) from the GPS positions." :
+    "Integration methods: the speed accumulates the samples of a(t). Difference methods: the slope of the GPS positions over the step H.";
+}
+function drawErr() {
+  const kind = $("errkind").value, log = $("logy").checked, [t0, t1] = twin(), ms = selected(), T = S.tru.T;
+  const floor = { x: 1e-6, v: 1e-6, a: 1e-5 }[kind], key = { x: "ex", v: "ev", a: "ea" }[kind];
+  let hi = 0; for (const m of ms) { const E = S.est[m.id], e = S.stats[m.id][key]; for (let i = 0; i < e.length; i++) if (E.t[i] >= t0 && E.t[i] <= t1 && isFinite(e[i])) hi = Math.max(hi, Math.abs(e[i])); }
+  hi = Math.max(hi, floor * 10);
+  let lo; if (log) { hi = 10 ** Math.ceil(Math.log10(hi) + 1e-9); lo = Math.max(floor, hi / 1e7); } else { hi *= 1.08; lo = -hi; }
+  const unit = { x: "m", v: "m/s", a: "m/s²" }[kind], name = { x: "position", v: "speed", a: "acceleration" }[kind];
+  const A = axes($("err"), t0, t1, lo, hi, { ylabel: log ? `|${name} error| (${unit})` : `${name} error (${unit})`, xlabel: "t (s)", logy: log });
+  if (!log) { const { ctx, Y, padL, w, dpr } = A; ctx.strokeStyle = css("--muted"); ctx.lineWidth = 1 * dpr; ctx.beginPath(); ctx.moveTo(padL, Y(0)); ctx.lineTo(padL + w, Y(0)); ctx.stroke(); }
+  for (const m of ms) { const E = S.est[m.id], e = S.stats[m.id][key]; curve(A, E.t, log ? e.map(v => isFinite(v) ? Math.max(lo, Math.abs(v)) : NaN) : e, css(m.color), 1.8, { step: stepFor(E.t.length, t0, t1, T) }); }
+  nowLine(A);
+  $("errlegend").innerHTML = ms.map(m => `<span style="--c: var(${m.color})">${m.name}</span>`).join("") + (log ? `<span class="nomark" style="--c: transparent">smaller values drawn at the bottom</span>` : "");
+}
+function drawConv() {
+  const kind = $("convkind").value, C = S.conv, st = settings(), ms = selected().filter(m => (kind === "int") === (m.kind === "int"));
+  let xs, series;
+  if (kind === "int") { xs = HS; series = ms.map(m => [m, C.int[m.id]]); }
+  else { xs = C.ks.map(k => k * st.hg); series = ms.map(m => [m, C[kind][m.id]]); }
+  const all = series.flatMap(([, ys]) => ys).filter(v => v !== null && isFinite(v) && v > 0);
+  let lo = all.length ? Math.min(...all) : 1e-6, hi = all.length ? Math.max(...all) : 1; lo = 10 ** Math.floor(Math.log10(lo) - 0.2); hi = 10 ** Math.ceil(Math.log10(hi) + 0.2);
+  if (hi / lo < 100) { lo = hi / 100; }
+  const x0 = Math.min(...xs), x1 = Math.max(...xs);
+  const ylabel = kind === "int" ? "max |position error| (m)" : kind === "diff" ? "RMS speed error (m/s)" : "RMS acceleration error (m/s²)";
+  const A = axes($("conv"), x0 / 1.3, x1 * 1.3, lo, hi, { ylabel, xlabel: kind === "int" ? "sample interval h (s)" : "step H = k h_g (s)", logx: true, logy: true });
+  const cur = kind === "int" ? st.h : st.k * st.hg; { const { ctx, X, padT, h, dpr } = A; ctx.strokeStyle = css("--ink"); ctx.globalAlpha = 0.45; ctx.setLineDash([3 * dpr, 3 * dpr]); ctx.lineWidth = 1 * dpr; ctx.beginPath(); ctx.moveTo(X(cur), padT); ctx.lineTo(X(cur), padT + h); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; }
+  for (const [m, ys] of series) { curve(A, xs, ys.map(v => v === null ? NaN : Math.max(v, lo)), css(m.color), 2); dots(A, xs, ys.map(v => v === null ? NaN : Math.max(v, lo)), css(m.color), 2.6); }
+  let note = "";
+  if (kind === "int") {
+    if (st.sa === 0 && st.b === 0) {   // reference slopes h, h², h⁴ through the h = 0.1 s point of each rule
+      const { ctx, X, Y, dpr } = A; ctx.font = `${10 * dpr}px ${css("--mono")}`;
+      for (const [m, ys] of series) { const i = HS.indexOf(0.1), y1 = ys[i]; if (!(y1 > 0)) continue; const p = m.order, ha = 0.02, hb = 0.5;
+        ctx.strokeStyle = css("--muted"); ctx.globalAlpha = 0.6; ctx.setLineDash([2 * dpr, 3 * dpr]); ctx.lineWidth = 1 * dpr; ctx.beginPath();
+        ctx.moveTo(X(ha), Y(Math.max(lo, y1 * (ha / 0.1) ** p))); ctx.lineTo(X(hb), Y(Math.min(hi, y1 * (hb / 0.1) ** p))); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; }
+      note = "Dotted grey: slopes 1, 2 and 4 (error ∝ h, h², h⁴) through each rule's point at h = 0.1 s. Halving h divides the error by 2, 4 and 16. Below about 10⁻¹⁰ m only rounding error is left.";
+    } else note = `With noise or bias, the error stops falling: the rule's truncation error is no longer the largest error. A bias b gives a position error near b T²/2 = ${fmt(st.b * S.tru.T ** 2 / 2)} m at the end, for every rule.`;
+  } else {
+    const opt = series.map(([m, ys]) => { let b = 0; ys.forEach((v, i) => { if (v !== null && (ys[b] === null || v < ys[b])) b = i; }); return `${m.name}: smallest at H = ${+(C.ks[b] * st.hg).toPrecision(3)} s (${fmt(ys[b])} ${kind === "diff" ? "m/s" : "m/s²"})`; });
+    note = (st.sx > 0 ? "Small H: the noise error grows like σ/H (speed) or σ/H² (acceleration). Large H: the truncation error grows like H or H². " : "Without noise only the truncation error is left: it falls as H shrinks. ") + opt.join("; ") + ".";
+  }
+  $("convlegend").innerHTML = series.map(([m]) => `<span style="--c: var(${m.color})">${m.name}</span>`).join("") + `<span class="dash" style="--c: var(--ink)">current ${kind === "int" ? "h" : "H"}</span>` +
+    (series.length ? "" : `<span class="nomark" style="--c: transparent">select a ${kind === "int" ? "integration" : "difference"} method to see its curve</span>`);
+  $("convnote").textContent = note;
+}
+function drawTables() {
+  const ms = selected(), keys = ["xmax", "xend", "vrms", "arms"], best = k => Math.min(...ms.map(m => S.stats[m.id][k]).filter(v => v !== null && isFinite(v)));
+  const cell = (m, k, u) => { const v = S.stats[m.id][k]; return `<td class="num${ms.length > 1 && v !== null && v === best(k) ? " best" : ""}">${fu(v, u)}</td>`; };
+  $("readout").innerHTML = ms.map(m => `<tr><td><span class="name" style="--chip: var(${m.color})"><span class="sw"></span>${m.name}</span></td><td>${m.kind === "int" ? "accelerometer" : "GPS"}</td>
+    ${cell(m, "xmax", "m")}${cell(m, "xend", "m")}${cell(m, "vrms", "m/s")}${cell(m, "arms", "m/s²")}</tr>`).join("") || `<tr><td colspan="6">Select at least one method.</td></tr>`;
+  const st = settings();
+  $("readlabel").textContent = `Readout over the whole ride: ${S.acc.t.length.toLocaleString("en-US")} accelerometer samples (h = ${st.h} s), ${S.gps.t.length} GPS positions (h_g = ${st.hg} s, H = ${+(st.k * st.hg).toPrecision(3)} s)`;
+  $("tseekval").textContent = `${S.t.toFixed(2)} s`; $("tseek").value = S.t.toFixed(2);
+  $("status").textContent = `${S.tru.P.label} · ${S.tru.T} s · ${S.tru.xend.toFixed(1)} m · top speed ${S.tru.vmax.toFixed(2)} m/s`;
+}
+function drawAll() { drawRide(); drawSeries(); drawErr(); drawConv(); drawTables(); }
+
+// ---------------------------------------------------------------- boot
+buildControls();
+const hash = location.hash.replace("#", "");
+loadScenario(SCEN[hash] ? hash : "elevator");
+window.addEventListener("hashchange", () => { const h = location.hash.replace("#", ""); if (SCEN[h] && h !== S.scen) loadScenario(h); });
+window.addEventListener("resize", () => drawAll());
+try { window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawAll); } catch (e) {}
+new MutationObserver(drawAll).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+</script>
+</html>

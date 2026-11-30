@@ -1,0 +1,570 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Area and Length from a Map</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Spline+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Area and length from a map (Heath Ch 8, Stewart §15.2–15.3): a lake, a rough shoreline and a running route, given by points on a map.
+   Area by Green's theorem: the shoelace formula is the trapezoid rule for ½∮(x dy − y dx) on the polygon; a periodic cubic spline
+   through the points gives O(h⁴); Richardson extrapolation combines the polygon with N and N/2 points. Length: chords, spline, Richardson.
+   Rain on the lake: a double integral by a grid of cell centres (staircase boundary), polar coordinates (Stewart §15.3) and Monte Carlo.
+   The shapes are models with known exact values, so every error can be measured. Layout follows flight_tracking_explorer.html. */
+:root {
+  --bg: #F6F8FB; --surface: #FFFFFF; --ink: #1F2433; --muted: #5B6478; --line: #D9DEE7; --focus: #0072B2;
+  --m-poly: #D55E00; --m-spline: #0072B2; --m-rich: #009E73; --m-grid: #CC79A7; --m-polar: #0072B2; --m-mc: #E69F00;
+  --grid: #E8ECF2; --landc: #F4F0E6; --water: #DCEAF5; --shore: #5B8DB8; --pt: #1F2433; --path: #8A6F4E;
+  --ok: #1E7F4F; --warn: #A35A00; --bad: #B3261E;
+  --display: "Spline Sans", "Segoe UI", system-ui, sans-serif;
+  --body: "Spline Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121722; --surface: #1A2130; --ink: #E6EAF2; --muted: #9AA4B8; --line: #2D3648; --focus: #56B4E9;
+  --m-poly: #FF8A4C; --m-spline: #56B4E9; --m-rich: #2DC79A; --m-grid: #E39BC6; --m-polar: #56B4E9; --m-mc: #F5B935;
+  --grid: #222A3A; --landc: #252B37; --water: #1C3048; --shore: #7FB0DA; --pt: #E6EAF2; --path: #C9A77E;
+  --ok: #5BD69A; --warn: #F5B935; --bad: #FF7A70; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #121722; --surface: #1A2130; --ink: #E6EAF2; --muted: #9AA4B8; --line: #2D3648; --focus: #56B4E9;
+  --m-poly: #FF8A4C; --m-spline: #56B4E9; --m-rich: #2DC79A; --m-grid: #E39BC6; --m-polar: #56B4E9; --m-mc: #F5B935;
+  --grid: #222A3A; --landc: #252B37; --water: #1C3048; --shore: #7FB0DA; --pt: #E6EAF2; --path: #C9A77E;
+  --ok: #5BD69A; --warn: #F5B935; --bad: #FF7A70; color-scheme: dark }
+
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { background: var(--bg); color: var(--ink); font: 15px/1.5 var(--body); margin: 0 }
+.wrap { max-width: 1560px; margin: 0 auto; padding-inline: 20px; padding-block: 20px 40px; display: grid; gap: 18px }
+header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 20px }
+h1 { font: 700 1.55rem/1.15 var(--display); margin: 0; letter-spacing: -0.01em; text-wrap: balance }
+.sub { color: var(--muted); margin: 0; font-size: 0.92rem }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-width: 0 }
+canvas { display: block; width: 100%; touch-action: none }
+.hint { display: flex; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap; font-size: 0.85rem; color: var(--muted); margin-top: 8px }
+.mono, td.num, .val { font-family: var(--mono); font-variant-numeric: tabular-nums }
+.eq { font-family: var(--mono); font-size: 0.84rem; color: var(--muted); margin-top: 6px; overflow-wrap: anywhere }
+.note { font-size: 0.9rem; margin-top: 6px }
+.section-label { font-size: 0.72rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px }
+select, button, input[type=range] { font: inherit; color: inherit }
+select { width: 100%; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg) }
+.methods { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px }
+.chip { display: flex; align-items: center; gap: 8px; padding: 6px 9px; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; user-select: none; font-size: 0.9rem }
+.chip input { accent-color: var(--chip); margin: 0 }
+.chip .sw { width: 14px; height: 4px; border-radius: 2px; background: var(--chip); flex: none }
+.chip:has(input:checked) { border-color: var(--chip) }
+.row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 10px }
+.row label { font-size: 0.9rem }
+.row input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--focus) }
+.check { display: flex; align-items: center; gap: 8px; font-size: 0.9rem }
+.check input { accent-color: var(--focus); margin: 0 }
+.settings { display: grid; gap: 10px }
+fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px 10px; margin: 0; display: grid; gap: 8px; min-width: 0 }
+legend { font-size: 0.8rem; font-weight: 600; padding: 0 4px; color: var(--muted) }
+.play { display: flex; flex-wrap: wrap; gap: 8px }
+button { padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); cursor: pointer; font-weight: 600 }
+button.primary { background: var(--ink); color: var(--surface); border-color: var(--ink) }
+button.small { padding: 4px 10px; font-size: 0.85rem }
+button:focus-visible, select:focus-visible, input:focus-visible, .chip:focus-within { outline: 2px solid var(--focus); outline-offset: 2px }
+.tablewrap { overflow-x: auto }
+table { border-collapse: collapse; width: 100%; font-size: 0.86rem }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap }
+th { font-weight: 600; color: var(--muted); font-size: 0.75rem; letter-spacing: 0.04em; text-transform: uppercase }
+th.num { text-align: right }
+td.num { text-align: right }
+td.best { font-weight: 700; color: var(--ok) }
+tr.now td { background: color-mix(in srgb, var(--focus) 10%, transparent) }
+.name { display: flex; align-items: center; gap: 8px }
+.name .sw { width: 14px; height: 4px; border-radius: 2px; background: var(--chip) }
+.try { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; font-size: 0.9rem }
+.try b { font-weight: 600 }
+.legendline { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.8rem; color: var(--muted); margin-top: 4px }
+.legendline span::before { content: ""; display: inline-block; width: 16px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; background: var(--c) }
+.legendline span.dash::before { background: repeating-linear-gradient(90deg, var(--c) 0 4px, transparent 4px 7px) }
+.legendline span.dot::before { width: 8px; height: 8px; border-radius: 50% }
+.legendline span.nomark::before { display: none }
+.legendline span.box::before { width: 14px; height: 10px; border-radius: 2px; border: 1px solid var(--line) }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 8px }
+.toolbar select { width: auto }
+.toolbar .section-label { margin: 0 }
+
+#map { aspect-ratio: 1.35 / 1; border-radius: 6px; max-width: 100%; cursor: crosshair }
+#conv { aspect-ratio: 16 / 10; max-width: 100% }
+.intro { display: grid; gap: 4px; padding-block: 10px }
+.main { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) minmax(0, 0.56fr); gap: 18px; align-items: start }
+.stack { display: grid; gap: 18px; align-content: start; min-width: 0 }
+.side { display: grid; gap: 10px; align-content: start }
+.side .methods { grid-template-columns: minmax(0, 1fr); gap: 4px } .side .chip { padding: 4px 9px } .side fieldset { gap: 4px }
+.errbar { flex-wrap: nowrap } .errbar select { flex: 1 1 auto; min-width: 0 } .errbar .section-label { flex: none; white-space: nowrap }
+.defs { display: grid; gap: 6px; font-size: 0.86rem }
+.defs .name { font-weight: 600 }
+.defs .eq { margin-top: 0; font-family: var(--body); font-size: 0.86rem }
+.stack table { font-size: 0.82rem } .stack th, .stack td { padding: 5px 5px }
+@media (max-width: 1180px) { .main { grid-template-columns: repeat(2, minmax(0, 1fr)) } .side { grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)) } }
+@media (max-width: 760px) { .main, .side { grid-template-columns: minmax(0, 1fr) } .wrap { padding-inline: 16px } }
+</style>
+
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Area and Length from a Map</h1>
+      <p class="sub">The area of a lake and the length of a shoreline or a route from points on a map, and the rain that falls on the lake: integrals from sampled data</p>
+    </div>
+    <p class="sub mono" id="status">ready</p>
+  </header>
+
+  <div class="panel intro">
+    <div class="note" id="scennote" style="margin:0"></div>
+    <div class="note" style="color:var(--muted)">The lake, the shoreline and the route are smooth model curves with known exact area and length, so every error can be measured. Points are taken at equal steps along each curve's parameter, optionally with survey errors σ. Click the map to choose where the zoom looks.</div>
+  </div>
+
+  <div class="main">
+    <div class="panel">
+      <div class="toolbar">
+        <p class="section-label">Map (km)</p>
+        <select id="zoom" aria-label="Map zoom">
+          <option value="1">whole map</option>
+          <option value="10">zoom ×10 at the marked spot</option>
+          <option value="100">zoom ×100 at the marked spot</option>
+        </select>
+      </div>
+      <canvas id="map" aria-label="Map with the true curve, the points and each method's curve or sample points"></canvas>
+      <div class="legendline" id="maplegend"></div>
+      <div class="hint"><span id="cursor" class="mono">–</span><span id="maphint"></span></div>
+    </div>
+    <div class="stack">
+      <div class="panel">
+        <p class="section-label" id="readlabel">Readout</p>
+        <div class="tablewrap"><table>
+          <thead><tr><th>method</th><th class="num">estimate</th><th class="num">error</th></tr></thead>
+          <tbody id="readout"></tbody>
+        </table></div>
+        <div class="note" id="truth" style="color:var(--muted);font-size:0.85rem"></div>
+      </div>
+      <div class="panel">
+        <div class="toolbar errbar">
+          <p class="section-label">Convergence</p>
+          <select id="convkind" aria-label="Convergence plot">
+            <option value="err">|error| vs number of points (log-log)</option>
+            <option value="val">estimate vs number of points</option>
+          </select>
+        </div>
+        <canvas id="conv" aria-label="Error or estimate of each method against the number of points"></canvas>
+        <div class="legendline" id="convlegend"></div>
+        <div class="note" id="convnote" style="color:var(--muted);font-size:0.82rem"></div>
+      </div>
+    </div>
+    <div class="panel side settings">
+      <div>
+        <p class="section-label">Scenario</p>
+        <select id="scen" aria-label="Scenario"></select>
+      </div>
+      <div id="measurebox">
+        <p class="section-label">Measure</p>
+        <select id="measure" aria-label="Quantity measured"><option value="area">area (km²)</option><option value="length">length (km)</option></select>
+      </div>
+      <div>
+        <p class="section-label">Methods</p>
+        <div class="methods" id="methods"></div>
+      </div>
+      <fieldset>
+        <legend id="nlegend">Points</legend>
+        <div class="row"><label for="n" id="nlabel">number of points N</label><span class="val" id="nval"></span><input type="range" id="n" min="2" max="10" step="1" value="4"></div>
+        <div class="row" id="noiserow"><label for="noise">survey error σ</label><span class="val" id="noiseval"></span><input type="range" id="noise" min="0" max="5" step="1" value="0"></div>
+        <button class="small" id="reseed">New random errors</button>
+      </fieldset>
+      <label class="check"><input type="checkbox" id="showpts" checked> show the points</label>
+    </div>
+  </div>
+
+  <div class="panel">
+    <p class="section-label">Methods</p>
+    <div class="defs" id="formula"></div>
+  </div>
+
+  <div class="panel">
+    <p class="section-label">Try this</p>
+    <ol class="try" id="try"><li><b>Shoelace = trapezoid: O(h²).</b> In “Lake area” (16 points) the polygon misses 40,029 m² of the 1.156 km² lake (3.5%): it cuts off every curved bit of shore. With 32 points it misses 10,373 m², a quarter as much. The cubic spline through the same 16 points is off by 2,104 m², and from 64 to 128 points its error falls from 3.9 to 0.24 m², a factor 16 (slope −4).</li>
+<li><b>Richardson extrapolation for free.</b> Same scenario: Richardson combines the 16-point polygon with the 8-point polygon through every other point, R = (4 A₁₆ − A₈)/3, and is off by 4,961 m² instead of 40,029 m². With 128 points it is off by 2.1 m² against 656 m² for the polygon, with no new measurement. Switch the measure to length: the chords of the 16-gon are 61 m short; Richardson is 21 m short and the spline 11 m short.</li>
+<li><b>Survey errors: the area is robust, the length is not.</b> Choose “Survey errors” (512 points, σ = 10 m). The area is only 3,531 m² off (0.3%), because random errors push the shore out as often as in. The length is 9.7 km instead of 4.0 km: points 8 m apart with 10 m errors zigzag, and every zigzag adds length. With 128 points the length is 506 m too long, with 32 points 59 m. More points make the length worse; smooth the points first, or measure fewer.</li>
+<li><b>The coastline paradox.</b> Choose “A rough shoreline”. Measured with 32 steps the shore is 4.14 km long, with 128 steps 4.33 km, with 1,024 steps 4.93 km; the model's true length is 5.09 km, reached only when the steps are shorter than its smallest bays (about 6 m). Switch the measure to area: 1.15609 km² with 128 points and 1.15721 km² with 1,024, against 1.15724 km². Area is an integral of the curve, length an integral of its derivative, and derivatives amplify small wiggles.</li>
+<li><b>Corners are cut.</b> Choose “Length of a running route”. Seventeen GPS points give 11.448 km of chords for an 11.647 km route: 199 m short, and chords are always short. The spline is 39 m short and Richardson 47 m short. With 33 points: chords 46 m short, spline 0.15 m, Richardson 4.4 m long.</li>
+<li><b>Double integrals: the boundary decides.</b> Choose “Rain on the lake” (39,642 m³ of water). With 1,024 evaluations, the grid is 117 m³ off, Monte Carlo 357 m³ (its own estimate of the standard error is ± 799 m³), and polar coordinates are exact to all digits shown. Polar coordinates already have only 0.000005 m³ error with 256 evaluations: they follow the curved shore exactly and integrate a smooth, periodic function. The grid's staircase shore and Monte Carlo's randomness both converge like N<sup>−1/2</sup>, so 4 times more points halve the error.</li>
+</ol>
+  </div>
+</div>
+
+<script>
+// ---------------------------------------------------------------- the model shapes (km)
+// Lake and shoreline: star-shaped, r(θ) = R₀ (1 + Σ a_k cos(kθ + φ_k)); exact area π R₀² (1 + Σ a_k²/2).
+// Exact lengths: periodic trapezoid rule on ∫ √(r² + r′²) dθ with 2¹⁶ points (spectrally accurate for these curves).
+const LAKE_TERMS = [[2, 0.18, 0.3], [3, 0.10, -1.1], [5, 0.05, 0.7]];
+function roughTerms() {   // rough shoreline: the lake plus 600 small harmonics with amplitudes 0.25 k^(−1.3) and fixed pseudo-random phases
+  const r = rng(2026), t = LAKE_TERMS.slice(); for (let k = 8; k <= 600; k++) t.push([k, 0.25 * k ** -1.3, 2 * Math.PI * r()]); return t;
+}
+function closedShape(R0, terms, name) {
+  const rad = th => R0 * (1 + terms.reduce((s, [k, a, p]) => s + a * Math.cos(k * th + p), 0));
+  const drad = th => -R0 * terms.reduce((s, [k, a, p]) => s + k * a * Math.sin(k * th + p), 0);
+  const pt = th => { const r = rad(th); return [r * Math.cos(th), r * Math.sin(th)]; };
+  const area = Math.PI * R0 * R0 * (1 + terms.reduce((s, [, a]) => s + a * a / 2, 0));
+  const M = 65536; let L = 0; for (let i = 0; i < M; i++) { const th = 2 * Math.PI * i / M, r = rad(th), d = drad(th); L += Math.hypot(r, d); } L *= 2 * Math.PI / M;
+  return { closed: true, name, rad, pt, area, length: L, at: u => pt(2 * Math.PI * u) };
+}
+function routeShape() {   // a 9 km riverside run: x(u) = 9u + 0.5 sin 3πu, y(u) = 1.2 sin 2πu + 0.35 sin 7πu, u ∈ [0, 1]
+  const at = u => [9 * u + 0.5 * Math.sin(3 * Math.PI * u), 1.2 * Math.sin(2 * Math.PI * u) + 0.35 * Math.sin(7 * Math.PI * u)];
+  const sp = u => Math.hypot(9 + 1.5 * Math.PI * Math.cos(3 * Math.PI * u), 2.4 * Math.PI * Math.cos(2 * Math.PI * u) + 2.45 * Math.PI * Math.cos(7 * Math.PI * u));
+  let L = 0; const P = 4000; for (let j = 0; j < P; j++) for (const [g, w] of GL5) L += w / 2 / P * sp((j + (g + 1) / 2) / P);
+  return { closed: false, name: "route", at, length: L };
+}
+// rainfall on the lake (mm): a steady 20 mm plus two storm cells
+const RAIN = (x, y) => 20 + 30 * Math.exp(-((x - 0.25) ** 2 + (y - 0.15) ** 2) / (2 * 0.25 ** 2)) + 18 * Math.exp(-((x + 0.35) ** 2 + (y + 0.3) ** 2) / (2 * 0.35 ** 2));
+const GL4 = [[-0.8611363115940526, 0.3478548451374538], [-0.3399810435848563, 0.6521451548625461], [0.3399810435848563, 0.6521451548625461], [0.8611363115940526, 0.3478548451374538]];
+const GL3 = [[-Math.sqrt(0.6), 5 / 9], [0, 8 / 9], [Math.sqrt(0.6), 5 / 9]];
+const GL5 = [[-0.9061798459386640, 0.2369268850561891], [-0.5384693101056831, 0.4786286704993665], [0, 0.5688888888888889], [0.5384693101056831, 0.4786286704993665], [0.9061798459386640, 0.2369268850561891]];
+function gaussLegendre(n) {   // nodes and weights on [−1, 1] (Newton's method on Pₙ, as numpy.polynomial.legendre.leggauss)
+  const out = []; for (let i = 1; i <= n; i++) { let x = Math.cos(Math.PI * (i - 0.25) / (n + 0.5)), dp = 1;
+    for (let it = 0; it < 100; it++) { let p0 = 1, p1 = x; for (let k = 2; k <= n; k++) [p0, p1] = [p1, ((2 * k - 1) * x * p1 - (k - 1) * p0) / k]; dp = n * (x * p1 - p0) / (x * x - 1); const dx = p1 / dp; x -= dx; if (Math.abs(dx) < 1e-15) break; }
+    out.push([x, 2 / ((1 - x * x) * dp * dp)]); }
+  return n === 1 ? [[0, 2]] : out;
+}
+function polarRain(shape, M, rule) {   // ∫∫ f dA = ∫₀^{2π} ∫₀^{r(θ)} f(r cos θ, r sin θ) r dr dθ: trapezoid in θ (periodic), Gauss–Legendre in r
+  let s = 0; for (let j = 0; j < M; j++) { const th = 2 * Math.PI * j / M, R = shape.rad(th), c = Math.cos(th), sn = Math.sin(th);
+    for (const [g, w] of rule) { const r = R * (g + 1) / 2; s += w * R / 2 * RAIN(r * c, r * sn) * r; } }
+  return s * 2 * Math.PI / M;
+}
+
+// ---------------------------------------------------------------- helpers
+const $ = id => document.getElementById(id);
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const sup = e => String(e).replace(/-/g, "⁻").replace(/\d/g, d => "⁰¹²³⁴⁵⁶⁷⁸⁹"[d]);
+const fmt = (v, d = 4) => v === null || !isFinite(v) ? "–" : v === 0 ? "0" : (Math.abs(v) >= 1e6 || Math.abs(v) < 1e-3) ? v.toExponential(d - 2).replace(/e([+-]?\d+)/, (m, e) => "·10" + sup(+e)) : v.toPrecision(d);
+function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function gauss(r) { let u = 0; while (u === 0) u = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * r()); }
+
+// ---------------------------------------------------------------- cubic splines through points (chord-length parameter), as scipy CubicSpline
+function solveTri(a, b, c, d) {   // a: sub, b: diag, c: super (Thomas algorithm)
+  const n = b.length, cp = new Float64Array(n), dp = new Float64Array(n), x = new Float64Array(n);
+  cp[0] = c[0] / b[0]; dp[0] = d[0] / b[0];
+  for (let i = 1; i < n; i++) { const m = b[i] - a[i] * cp[i - 1]; cp[i] = c[i] / m; dp[i] = (d[i] - a[i] * dp[i - 1]) / m; }
+  x[n - 1] = dp[n - 1]; for (let i = n - 2; i >= 0; i--) x[i] = dp[i] - cp[i] * x[i + 1]; return x;
+}
+function solveCyclic(a, b, c, d) {   // cyclic tridiagonal: a[0] couples to x[n−1], c[n−1] to x[0] (Sherman–Morrison)
+  const n = b.length, g = -b[0], bb = Float64Array.from(b); bb[0] -= g; bb[n - 1] -= a[0] * c[n - 1] / g;
+  const x = solveTri(a, bb, c, d), u = new Float64Array(n); u[0] = g; u[n - 1] = c[n - 1];
+  const z = solveTri(a, bb, c, u), f = (x[0] + a[0] * x[n - 1] / g) / (1 + z[0] + a[0] * z[n - 1] / g);
+  return x.map((v, i) => v - f * z[i]);
+}
+// slopes of the interpolating cubic spline of y over s; closed: periodic (y[n] = y[0] implied); open: not-a-knot ends
+function splineSlopes(s, y, closed) {
+  const n = y.length;
+  if (closed) {
+    const h = i => s[(i + 1)] - s[i], H = Array.from({ length: n }, (_, i) => h(i)), D = H.map((hi, i) => (y[(i + 1) % n] - y[i]) / hi);
+    const a = new Float64Array(n), b = new Float64Array(n), c = new Float64Array(n), r = new Float64Array(n);
+    for (let i = 0; i < n; i++) { const hm = H[(i - 1 + n) % n], hp = H[i]; a[i] = hp; b[i] = 2 * (hm + hp); c[i] = hm; r[i] = 3 * (hp * D[(i - 1 + n) % n] + hm * D[i]); }
+    return solveCyclic(a, b, c, r);
+  }
+  const m = n - 1, H = Array.from({ length: m }, (_, i) => s[i + 1] - s[i]), D = H.map((hi, i) => (y[i + 1] - y[i]) / hi);
+  const a = new Float64Array(n), b = new Float64Array(n), c = new Float64Array(n), r = new Float64Array(n);
+  for (let i = 1; i < m; i++) { a[i] = H[i]; b[i] = 2 * (H[i - 1] + H[i]); c[i] = H[i - 1]; r[i] = 3 * (H[i] * D[i - 1] + H[i - 1] * D[i]); }
+  if (m < 3) { b[0] = 2; c[0] = 1; r[0] = 3 * D[0]; a[m] = 1; b[m] = 2; r[m] = 3 * D[m - 1]; return solveTri(a, b, c, r); }
+  b[0] = H[1]; c[0] = H[0] + H[1]; r[0] = ((H[0] + 2 * c[0]) * H[1] * D[0] + H[0] * H[0] * D[1]) / c[0];
+  a[m] = H[m - 1] + H[m - 2]; b[m] = H[m - 2]; r[m] = (H[m - 1] * H[m - 1] * D[m - 2] + (2 * a[m] + H[m - 1]) * H[m - 2] * D[m - 1]) / a[m];
+  return solveTri(a, b, c, r);
+}
+function makeSpline(P, closed) {   // P: [[x, y]]; returns segments with Hermite data and helpers for value, derivative
+  const n = P.length, s = [0]; const N = closed ? n : n - 1;
+  for (let i = 0; i < N; i++) s.push(s[i] + Math.hypot(P[(i + 1) % n][0] - P[i][0], P[(i + 1) % n][1] - P[i][1]));
+  const xs = P.map(p => p[0]), ys = P.map(p => p[1]), dx = splineSlopes(s, xs, closed), dy = splineSlopes(s, ys, closed);
+  const seg = i => ({ h: s[i + 1] - s[i], x0: xs[i], x1: xs[(i + 1) % n], y0: ys[i], y1: ys[(i + 1) % n], dx0: dx[i], dx1: dx[(i + 1) % n], dy0: dy[i], dy1: dy[(i + 1) % n] });
+  const herm = (f0, f1, d0, d1, h, t) => { const t2 = t * t, t3 = t2 * t; return (2 * t3 - 3 * t2 + 1) * f0 + (t3 - 2 * t2 + t) * h * d0 + (-2 * t3 + 3 * t2) * f1 + (t3 - t2) * h * d1; };
+  const dherm = (f0, f1, d0, d1, h, t) => { const t2 = t * t; return ((6 * t2 - 6 * t) * f0 + (-6 * t2 + 6 * t) * f1) / h + (3 * t2 - 4 * t + 1) * d0 + (3 * t2 - 2 * t) * d1; };
+  const segs = Array.from({ length: N }, (_, i) => seg(i));
+  const val = (g, t) => [herm(g.x0, g.x1, g.dx0, g.dx1, g.h, t), herm(g.y0, g.y1, g.dy0, g.dy1, g.h, t)];
+  const der = (g, t) => [dherm(g.x0, g.x1, g.dx0, g.dx1, g.h, t), dherm(g.y0, g.y1, g.dy0, g.dy1, g.h, t)];
+  let area = 0, length = 0;
+  for (const g of segs) {
+    for (const [z, w] of GL3) { const t = (z + 1) / 2, [x, y] = val(g, t), [xp, yp] = der(g, t); area += w / 2 * g.h * (x * yp - y * xp) / 2; }   // exact: degree 5
+    for (const [z, w] of GL5) { const t = (z + 1) / 2, [xp, yp] = der(g, t); length += w / 2 * g.h * Math.hypot(xp, yp); }
+  }
+  const curve = (per = 12) => { const out = []; for (const g of segs) for (let j = 0; j < per; j++) out.push(val(g, j / per)); out.push(closed ? out[0] : val(segs[N - 1], 1)); return out; };
+  return { area: Math.abs(area), length, curve };
+}
+function polyArea(P) { let s = 0; for (let i = 0; i < P.length; i++) { const [x0, y0] = P[i], [x1, y1] = P[(i + 1) % P.length]; s += x0 * y1 - x1 * y0; } return Math.abs(s) / 2; }
+function polyLength(P, closed) { let s = 0; const m = closed ? P.length : P.length - 1; for (let i = 0; i < m; i++) { const [x0, y0] = P[i], [x1, y1] = P[(i + 1) % P.length]; s += Math.hypot(x1 - x0, y1 - y0); } return s; }
+
+// ---------------------------------------------------------------- methods
+const METHODS = [
+  { id: "poly", group: "pts", name: "Polygon (shoelace, chords)", color: "--m-poly", order: 2,
+    def: "Area A = ½ Σ (x<sub>i</sub> y<sub>i+1</sub> − x<sub>i+1</sub> y<sub>i</sub>), the shoelace formula: Green's theorem A = ½∮(x dy − y dx) on the polygon through the points. Length = sum of the chords |p<sub>i+1</sub> − p<sub>i</sub>|. Both errors are O(h²), h the spacing of the points." },
+  { id: "spline", group: "pts", name: "Cubic spline", color: "--m-spline", order: 4,
+    def: "Cubic splines x(s), y(s) through the points, with s the chord length (periodic for a closed curve, not-a-knot for the route), as scipy.interpolate.CubicSpline. Area: ½∮(x y′ − y x′) ds, exact with 3-point Gauss–Legendre on each piece (degree 5). Length: ∫√(x′² + y′²) ds with 5-point Gauss–Legendre. Error O(h⁴)." },
+  { id: "rich", group: "pts", name: "Richardson (polygon N and N/2)", color: "--m-rich", order: 4,
+    def: "The polygon error is c h² + O(h⁴), so R = (4 Q<sub>N</sub> − Q<sub>N/2</sub>)/3 cancels the h² term (Heath §8.8), with Q<sub>N/2</sub> from every other point. Needs a smooth curve and equally spaced points; no new measurements." },
+  { id: "grid", group: "rain", name: "Grid of cell centres", color: "--m-grid", order: 1,
+    def: "Midpoint rule on an n × n grid over the box around the lake, N = n²: add f(cell centre) × cell area for every centre inside the lake. The jagged staircase boundary limits the error to O(h) = O(N<sup>−1/2</sup>)." },
+  { id: "polar", group: "rain", name: "Polar coordinates", color: "--m-polar", order: 0,
+    def: "∫∫<sub>D</sub> f dA = ∫<sub>0</sub><sup>2π</sup> ∫<sub>0</sub><sup>r(θ)</sup> f(r cos θ, r sin θ) r dr dθ (Stewart §15.3): the trapezoid rule in θ at M angles (periodic, so it converges very fast) and n<sub>r</sub>-point Gauss–Legendre in r, with M ≈ 4n<sub>r</sub> and N = M n<sub>r</sub>. Fits the boundary exactly." },
+  { id: "mc", group: "rain", name: "Monte Carlo", color: "--m-mc", order: 0.5,
+    def: "N random points in the box: (box area) × mean of f · [point in lake]. Error about σ/√N whatever the dimension or the boundary (Heath §8.4.7); the readout also shows the estimated standard error." },
+];
+const NOISE = [0, 0.001, 0.005, 0.01, 0.025, 0.05];   // km
+
+// ---------------------------------------------------------------- scenarios
+const SCEN = {
+  lake: { label: "Lake area from shoreline points", shape: "lake", measure: "area", on: ["poly", "spline", "rich"], n: 4, noise: 0, conv: "err", zoom: "1",
+    note: "A lake about 1.2 km across, with 16 points on its shoreline. The shoelace formula gives the area of the polygon through the points; a spline through the same points follows the curved shore. How fast does each error fall as you add points?" },
+  survey: { label: "Survey errors: the area is robust, the length is not", shape: "lake", measure: "length", on: ["poly", "spline"], n: 9, noise: 3, conv: "err", zoom: "10",
+    note: "512 shoreline points measured with a hand-held GPS (σ = 10 m). Random errors partly cancel in the area, but every wiggle adds to the length, so the measured shore is always too long." },
+  coast: { label: "A rough shoreline: the coastline paradox", shape: "coast", measure: "length", on: ["poly"], n: 5, noise: 0, conv: "val", zoom: "1",
+    note: "A shoreline with bays and points on every scale. Measure it with N equal steps: the finer the ruler, the longer the shore. L. F. Richardson (the same Richardson as the extrapolation) found this for real coasts and borders in the 1950s." },
+  route: { label: "Length of a running route from GPS points", shape: "route", measure: "length", on: ["poly", "spline", "rich"], n: 4, noise: 0, conv: "err", zoom: "1",
+    note: "An 11.6 km riverside run, recorded as 17 points. Chords cut every corner, so they always underestimate the length; a spline through the points, or Richardson extrapolation of the chords, does much better." },
+  rain: { label: "Rain on the lake: grid, polar coordinates or Monte Carlo", shape: "lake", measure: "rain", on: ["grid", "polar", "mc"], n: 8, noise: 0, conv: "err", zoom: "1",
+    note: "After a storm the rainfall (mm) is known everywhere: 20 mm plus two storm cells. How much water fell on the lake? A double integral over a curved region, with 1,024 evaluations of the rainfall for each method." },
+};
+
+// ---------------------------------------------------------------- state
+const SHAPES = {};
+const S = { scen: "lake", seed: 1, focus: null, pts: null, est: {}, conv: null };
+function shape() { const k = SCEN[S.scen].shape; if (!SHAPES[k]) SHAPES[k] = k === "lake" ? closedShape(0.6, LAKE_TERMS, "lake") : k === "coast" ? closedShape(0.6, roughTerms(), "shoreline") : routeShape(); return SHAPES[k]; }
+const isRain = () => SCEN[S.scen].measure === "rain";
+function exactValue() {
+  const sh = shape(), q = measure();
+  if (q === "rain") { if (!sh.rain) sh.rain = polarRain(sh, 2048, gaussLegendre(60)); return sh.rain; }
+  return q === "area" ? sh.area : sh.length;
+}
+const measure = () => isRain() ? "rain" : $("measure").value;
+function samplePoints(sh, N, sigma, seed) {
+  const r = rng(seed * 31 + N), P = [];
+  for (let i = 0; i < N; i++) { const u = sh.closed ? (i + 0.37) / N : i / (N - 1), [x, y] = sh.at(u); P.push([x + sigma * gauss(r), y + sigma * gauss(r)]); }
+  return P;
+}
+function estimatePts(id, P, closed, q) {
+  if (id === "poly") return q === "area" ? polyArea(P) : polyLength(P, closed);
+  if (id === "spline") { const sp = makeSpline(P, closed); return q === "area" ? sp.area : sp.length; }
+  const half = P.filter((_, i) => i % 2 === 0), f = Q => q === "area" ? polyArea(Q) : polyLength(Q, closed);   // Richardson
+  return (4 * f(P) - f(half)) / 3;
+}
+function rainEstimate(id, N, seed, keep) {
+  const sh = shape(), B = sh.box || (sh.box = bbox(sh)), [x0, x1, y0, y1] = B, Abox = (x1 - x0) * (y1 - y0);
+  const inside = (x, y) => Math.hypot(x, y) <= sh.rad(Math.atan2(y, x));
+  if (id === "grid") { const n = Math.round(Math.sqrt(N)), hx = (x1 - x0) / n, hy = (y1 - y0) / n; let s = 0; const pts = [];
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { const x = x0 + (i + 0.5) * hx, y = y0 + (j + 0.5) * hy, ins = inside(x, y); if (ins) s += RAIN(x, y); if (keep) pts.push([x, y, ins]); }
+    return { v: s * hx * hy, pts, cell: [hx, hy], n: n * n }; }
+  if (id === "polar") { const nr = Math.max(1, Math.round(Math.sqrt(N / 4))), M = Math.max(1, Math.round(N / nr)), rule = gaussLegendre(nr), pts = [];   // M ≈ 4 nᵣ angles
+    if (keep) for (let j = 0; j < M; j++) { const th = 2 * Math.PI * j / M, R = sh.rad(th); for (const [g] of rule) { const r = R * (g + 1) / 2; pts.push([r * Math.cos(th), r * Math.sin(th), true]); } }
+    return { v: polarRain(sh, M, rule), pts, n: nr * M }; }
+  const r = rng(seed * 977 + N); let s = 0, s2 = 0; const pts = [];
+  for (let k = 0; k < N; k++) { const x = x0 + (x1 - x0) * r(), y = y0 + (y1 - y0) * r(), ins = inside(x, y), f = ins ? RAIN(x, y) : 0; s += f; s2 += f * f; if (keep) pts.push([x, y, ins]); }
+  const mean = s / N, sd = Math.sqrt(Math.max(0, s2 / N - mean * mean));
+  return { v: Abox * mean, se: Abox * sd / Math.sqrt(N), pts, n: N };
+}
+function bbox(sh) { let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity; for (let i = 0; i < 4096; i++) { const [x, y] = sh.at(i / 4096); a = Math.min(a, x); b = Math.max(b, x); c = Math.min(c, y); d = Math.max(d, y); } return [a, b, c, d]; }
+const methodsHere = () => METHODS.filter(m => (m.group === "rain") === isRain());
+const selected = () => methodsHere().filter(m => $("m_" + m.id).checked);
+
+function rebuild() {
+  const sh = shape(), q = measure(), m = +$("n").value, sigma = NOISE[+$("noise").value];
+  S.exact = exactValue(); S.est = {};
+  if (q === "rain") { const N = 2 ** (m + 2); S.N = N; for (const me of methodsHere()) S.est[me.id] = rainEstimate(me.id, N, S.seed, true); }
+  else { const N = sh.closed ? 2 ** m : 2 ** m + 1; S.N = N; S.pts = samplePoints(sh, N, sigma, S.seed);
+    for (const me of methodsHere()) S.est[me.id] = { v: estimatePts(me.id, S.pts, sh.closed, q) };
+    S.splineCurve = makeSpline(S.pts, sh.closed).curve(Math.max(4, Math.round(256 / N))); }
+  convergence(); drawAll();
+}
+function convergence() {
+  const sh = shape(), q = measure(), sigma = NOISE[+$("noise").value], C = { ns: [], v: {} }; for (const me of methodsHere()) C.v[me.id] = [];
+  const ms = q === "rain" ? [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] : [2, 3, 4, 5, 6, 7, 8, 9, 10];
+  for (const m of ms) {
+    if (q === "rain") { const N = 2 ** (m + 2); C.ns.push(N); for (const me of methodsHere()) C.v[me.id].push(rainEstimate(me.id, N, S.seed, false).v); }
+    else { const N = sh.closed ? 2 ** m : 2 ** m + 1, P = samplePoints(sh, N, sigma, S.seed); C.ns.push(N); for (const me of methodsHere()) C.v[me.id].push(estimatePts(me.id, P, sh.closed, q)); }
+  }
+  S.conv = C;
+}
+
+// ---------------------------------------------------------------- controls
+function buildControls() {
+  $("scen").innerHTML = Object.entries(SCEN).map(([k, s]) => `<option value="${k}">${s.label}</option>`).join("");
+  $("methods").innerHTML = METHODS.map(m => `<label class="chip" style="--chip: var(${m.color})" id="chip_${m.id}"><input type="checkbox" id="m_${m.id}"><span class="sw"></span>${m.name}</label>`).join("");
+  $("scen").addEventListener("change", e => { location.hash = e.target.value; loadScenario(e.target.value); });
+  for (const m of METHODS) $("m_" + m.id).addEventListener("change", drawAll);
+  for (const id of ["n", "noise"]) $(id).addEventListener("input", () => { syncLabels(); rebuild(); });
+  $("measure").addEventListener("change", rebuild);
+  $("reseed").addEventListener("click", () => { S.seed++; rebuild(); });
+  for (const id of ["zoom", "showpts", "convkind"]) $(id).addEventListener("change", drawAll);
+  $("map").addEventListener("click", e => { const M = $("map")._proj; if (!M || $("zoom").value !== "1") return; const r = $("map").getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    S.focus = M.inv((e.clientX - r.left) * dpr, (e.clientY - r.top) * dpr); drawAll(); });
+  $("map").addEventListener("pointermove", e => { const M = $("map")._proj; if (!M) return; const r = $("map").getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    const [x, y] = M.inv((e.clientX - r.left) * dpr, (e.clientY - r.top) * dpr); $("cursor").textContent = `x = ${x.toFixed(4)} km, y = ${y.toFixed(4)} km`; });
+}
+function syncLabels() {
+  const m = +$("n").value, sh = shape();
+  if (isRain()) { const N = 2 ** (m + 2); $("nval").textContent = `N = ${N.toLocaleString("en-US")}`; }
+  else $("nval").textContent = `N = ${sh.closed ? 2 ** m : 2 ** m + 1}`;
+  const sg = NOISE[+$("noise").value]; $("noiseval").textContent = sg ? `${Math.round(sg * 1000)} m` : "0";
+}
+function loadScenario(key) {
+  const sc = SCEN[key]; S.scen = key; S.seed = 1;
+  for (const m of METHODS) { $("m_" + m.id).checked = sc.on.includes(m.id); $("chip_" + m.id).hidden = (m.group === "rain") !== (sc.measure === "rain"); }
+  $("measurebox").hidden = sc.measure === "rain" || sc.shape === "route";
+  if (sc.measure !== "rain") $("measure").value = sc.measure;
+  $("noiserow").hidden = sc.measure === "rain";
+  $("n").min = sc.measure === "rain" ? 2 : 2; $("n").max = sc.measure === "rain" ? 14 : 10;
+  $("nlegend").textContent = sc.measure === "rain" ? "Evaluations of the rainfall" : "Points"; $("nlabel").textContent = sc.measure === "rain" ? "evaluations N" : "number of points N";
+  $("n").value = sc.n; $("noise").value = sc.noise; $("convkind").value = sc.conv; $("zoom").value = sc.zoom;
+  const sh = shape(); S.focus = sh.at(sc.shape === "route" ? 0.37 : 0.13);
+  $("scen").value = key; $("scennote").textContent = sc.note;
+  $("formula").innerHTML = methodsHere().map(m => `<div><span class="name" style="--chip: var(${m.color})"><span class="sw"></span>${m.name}</span><div class="eq">${m.def}</div></div>`).join("");
+  syncLabels(); rebuild();
+}
+
+// ---------------------------------------------------------------- drawing helpers
+function fitCanvas(c) { const r = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } return dpr; }
+function niceStep(span, n) { const raw = span / n, p = 10 ** Math.floor(Math.log10(raw)), f = raw / p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; }
+const tickLab = v => Math.abs(v) >= 1e4 ? Math.round(v).toLocaleString("en-US") : +v.toPrecision(6) + "";
+function axes(c, x0, x1, lo, hi, { ylabel, xlabel, logx, logy } = {}) {
+  const dpr = fitCanvas(c), ctx = c.getContext("2d"), W = c.width, H = c.height;
+  const padL = 64 * dpr, padR = 10 * dpr, padT = 10 * dpr, padB = 30 * dpr, w = W - padL - padR, h = H - padT - padB;
+  ctx.clearRect(0, 0, W, H);
+  const fx = v => logx ? Math.log10(v) : v, fy = v => logy ? Math.log10(v) : v;
+  const X = v => padL + (fx(v) - fx(x0)) / (fx(x1) - fx(x0)) * w, Y = v => padT + (fy(hi) - fy(v)) / (fy(hi) - fy(lo) || 1) * h;
+  ctx.strokeStyle = css("--grid"); ctx.lineWidth = 1 * dpr; ctx.font = `${10 * dpr}px ${css("--mono")}`; ctx.fillStyle = css("--muted");
+  const vline = (x, lab) => { ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + h); ctx.stroke(); ctx.textAlign = "center"; ctx.fillText(lab, Math.min(Math.max(x, padL + 8 * dpr), W - 16 * dpr), H - 14 * dpr); };
+  if (logx) { for (let e = Math.ceil(Math.log10(x0) - 1e-9); e <= Math.log10(x1) + 1e-9; e++) vline(X(10 ** e), `10${sup(e)}`); }
+  else { const st = niceStep(x1 - x0, 6); for (let v = Math.ceil(x0 / st) * st; v <= x1 + 1e-9; v += st) vline(X(v), tickLab(v)); }
+  ctx.textAlign = "right";
+  const hline = (y, lab) => { ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + w, y); ctx.stroke(); ctx.fillText(lab, padL - 6 * dpr, y + 3 * dpr); };
+  if (logy) { const e0 = Math.ceil(Math.log10(lo) - 1e-9), e1 = Math.floor(Math.log10(hi) + 1e-9), stp = Math.max(1, Math.ceil((e1 - e0) / 7)); for (let e = e0; e <= e1; e += stp) hline(Y(10 ** e), `10${sup(e)}`); }
+  else { const st = niceStep(hi - lo, 5); for (let v = Math.ceil(lo / st) * st; v <= hi + 1e-9; v += st) hline(Y(v), tickLab(v)); }
+  ctx.textAlign = "left"; ctx.fillText(ylabel || "", padL + 6 * dpr, padT + 12 * dpr);
+  if (xlabel) { ctx.textAlign = "right"; ctx.fillText(xlabel, padL + w, H - 2 * dpr); }
+  ctx.strokeStyle = css("--line"); ctx.strokeRect(padL, padT, w, h);
+  return { ctx, dpr, X, Y, padL, padT, w, h, W, H, lo, hi, logy };
+}
+function line(A, xs, ys, color, width, dash) {
+  const { ctx, dpr, X, Y, padL, padT, w, h, lo, hi } = A; ctx.save(); ctx.beginPath(); ctx.rect(padL, padT, w, h); ctx.clip();
+  ctx.strokeStyle = color; ctx.lineWidth = width * dpr; ctx.setLineDash(dash ? [5 * dpr, 4 * dpr] : []); ctx.beginPath(); let pen = false;
+  xs.forEach((x, k) => { const v = ys[k]; if (!isFinite(v)) { pen = false; return; } const vv = Math.min(Math.max(v, lo), hi); pen ? ctx.lineTo(X(x), Y(vv)) : ctx.moveTo(X(x), Y(vv)); pen = true; });
+  ctx.stroke(); ctx.restore();
+}
+function pts(A, xs, ys, color, r) { const { ctx, dpr, X, Y, lo, hi } = A; ctx.fillStyle = color; xs.forEach((x, k) => { if (!isFinite(ys[k])) return; ctx.beginPath(); ctx.arc(X(x), Y(Math.min(Math.max(ys[k], lo), hi)), r * dpr, 0, 2 * Math.PI); ctx.fill(); }); }
+
+// ---------------------------------------------------------------- drawing: map
+function rainColor(v, dark) {   // 20 … 60 mm: light to deep blue
+  const t = Math.min(1, Math.max(0, (v - 18) / 40)), a = dark ? [28, 48, 72] : [235, 244, 251], b = dark ? [120, 190, 255] : [8, 81, 156];
+  return a.map((c, i) => Math.round(c + (b[i] - c) * t));
+}
+function drawMap() {
+  const c = $("map"), dpr = fitCanvas(c), ctx = c.getContext("2d"), W = c.width, H = c.height, sh = shape(), z = +$("zoom").value, ms = selected(), q = measure();
+  ctx.clearRect(0, 0, W, H);
+  const B = sh.box || (sh.box = bbox(sh)); let [x0, x1, y0, y1] = B; const pad = 0.08 * Math.max(x1 - x0, y1 - y0); x0 -= pad; x1 += pad; y0 -= pad; y1 += pad;
+  if (z > 1) { const [fx, fy] = S.focus, sx = (x1 - x0) / z / 2, sy = (y1 - y0) / z / 2; [x0, x1, y0, y1] = [fx - sx, fx + sx, fy - sy, fy + sy]; }
+  const sc = Math.min(W / (x1 - x0), H / (y1 - y0)), ox = (W - sc * (x1 - x0)) / 2, oy = (H - sc * (y1 - y0)) / 2;
+  const X = x => ox + (x - x0) * sc, Y = y => H - oy - (y - y0) * sc;
+  c._proj = { inv: (px, py) => [x0 + (px - ox) / sc, y0 + (H - oy - py) / sc] };
+  const dark = matchMedia("(prefers-color-scheme: dark)").matches && document.documentElement.dataset.theme !== "light" || document.documentElement.dataset.theme === "dark";
+  ctx.fillStyle = css("--landc"); ctx.fillRect(0, 0, W, H);
+  // grid in km
+  const st = niceStep((x1 - x0), 6); ctx.strokeStyle = css("--grid"); ctx.lineWidth = 1 * dpr; ctx.font = `${10 * dpr}px ${css("--mono")}`; ctx.fillStyle = css("--muted");
+  const tl = k => tickLab(+(k * st).toPrecision(8));
+  for (let k = Math.ceil(x0 / st); k * st <= x1; k++) { const v = k * st; ctx.beginPath(); ctx.moveTo(X(v), 0); ctx.lineTo(X(v), H); ctx.stroke(); ctx.fillText(tl(k), X(v) + 3 * dpr, H - 4 * dpr); }
+  for (let k = Math.ceil(y0 / st); k * st <= y1; k++) { const v = k * st; ctx.beginPath(); ctx.moveTo(0, Y(v)); ctx.lineTo(W, Y(v)); ctx.stroke(); ctx.fillText(tl(k), 3 * dpr, Y(v) - 3 * dpr); }
+  // the true curve
+  const M = z > 1 ? 65536 : 4096, tc = []; for (let i = 0; i <= M; i++) tc.push(sh.at(i / M));
+  const path = P => { ctx.beginPath(); P.forEach(([x, y], i) => i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y))); };
+  if (sh.closed) {
+    if (q === "rain") {   // rainfall map inside the lake
+      const g = 3 * dpr, img = ctx.createImageData(W, H), cx = Math.ceil(W / g), cy = Math.ceil(H / g);
+      for (let i = 0; i < cx; i++) for (let j = 0; j < cy; j++) { const [x, y] = c._proj.inv((i + 0.5) * g, (j + 0.5) * g); if (Math.hypot(x, y) > sh.rad(Math.atan2(y, x))) continue;
+        const col = rainColor(RAIN(x, y), dark); for (let a = 0; a < g; a++) for (let b = 0; b < g; b++) { const px = i * g + a, py = j * g + b; if (px >= W || py >= H) continue; const o = 4 * (py * W + px); img.data[o] = col[0]; img.data[o + 1] = col[1]; img.data[o + 2] = col[2]; img.data[o + 3] = 255; } }
+      const tmp = document.createElement("canvas"); tmp.width = W; tmp.height = H; tmp.getContext("2d").putImageData(img, 0, 0); ctx.drawImage(tmp, 0, 0);
+    } else { ctx.fillStyle = css("--water"); path(tc); ctx.fill(); }
+    ctx.strokeStyle = css("--shore"); ctx.lineWidth = 1.6 * dpr; ctx.setLineDash([]); path(tc); ctx.stroke();
+  } else { ctx.strokeStyle = css("--path"); ctx.lineWidth = 2.2 * dpr; ctx.setLineDash([6 * dpr, 4 * dpr]); path(tc); ctx.stroke(); ctx.setLineDash([]); }
+  if (q === "rain") {
+    const sz = Math.max(1.2, Math.min(3, 60 / Math.sqrt(S.N))) * dpr;
+    for (const m of ms) { const E = S.est[m.id]; ctx.fillStyle = css(m.color);
+      const lim = Math.min(E.pts.length, 20000), stride = Math.max(1, Math.floor(E.pts.length / lim));
+      for (let k = 0; k < E.pts.length; k += stride) { const [x, y, ins] = E.pts[k]; ctx.globalAlpha = ins ? 0.95 : 0.25; if (m.id === "grid" && ins && S.N <= 1024) { const [hx, hy] = E.cell; ctx.strokeStyle = css(m.color); ctx.lineWidth = 0.8 * dpr; ctx.strokeRect(X(x - hx / 2), Y(y + hy / 2), hx * sc, hy * sc); }
+        ctx.fillRect(X(x) - sz / 2, Y(y) - sz / 2, sz, sz); } ctx.globalAlpha = 1; }
+  } else {
+    for (const m of ms) {
+      if (m.id === "poly" || (m.id === "rich" && !ms.some(o => o.id === "poly"))) { ctx.strokeStyle = css(m.color); ctx.lineWidth = 1.6 * dpr; path(sh.closed ? S.pts.concat([S.pts[0]]) : S.pts); ctx.stroke(); }
+      if (m.id === "rich") { const half = S.pts.filter((_, i) => i % 2 === 0); ctx.strokeStyle = css(m.color); ctx.lineWidth = 1.2 * dpr; ctx.setLineDash([4 * dpr, 3 * dpr]); path(sh.closed ? half.concat([half[0]]) : half); ctx.stroke(); ctx.setLineDash([]); }
+      if (m.id === "spline") { ctx.strokeStyle = css(m.color); ctx.lineWidth = 1.8 * dpr; path(S.splineCurve); ctx.stroke(); }
+    }
+    if ($("showpts").checked) { ctx.fillStyle = css("--pt"); const r = (S.N > 300 && z === 1 ? 1.4 : 2.8) * dpr; for (const [x, y] of S.pts) { ctx.beginPath(); ctx.arc(X(x), Y(y), r, 0, 2 * Math.PI); ctx.fill(); } }
+  }
+  if (z === 1) { const [fx, fy] = S.focus; ctx.strokeStyle = css("--ink"); ctx.lineWidth = 1.2 * dpr; ctx.beginPath(); ctx.arc(X(fx), Y(fy), 7 * dpr, 0, 2 * Math.PI); ctx.stroke(); }
+  // scale bar
+  const bar = niceStep(x1 - x0, 4); ctx.strokeStyle = css("--ink"); ctx.fillStyle = css("--ink"); ctx.lineWidth = 2 * dpr; const bx = W - 14 * dpr - bar * sc, by = 16 * dpr;
+  ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx + bar * sc, by); ctx.stroke(); ctx.textAlign = "right"; ctx.font = `${10 * dpr}px ${css("--mono")}`;
+  ctx.fillText(bar >= 1 ? `${+bar.toPrecision(3)} km` : `${+(bar * 1000).toPrecision(3)} m`, W - 14 * dpr, by + 14 * dpr); ctx.textAlign = "left";
+  const lg = [];
+  if (sh.closed) lg.push(`<span style="--c: var(--shore)">${sh.name === "lake" ? "true shoreline" : "true rough shoreline"}</span>`); else lg.push(`<span class="dash" style="--c: var(--path)">true route</span>`);
+  if (q === "rain") lg.push(`<span class="box" style="--c: rgb(${rainColor(40, dark)})">rainfall 20 to 60 mm</span>`);
+  else if ($("showpts").checked) lg.push(`<span class="dot" style="--c: var(--pt)">points</span>`);
+  for (const m of ms) lg.push(`<span style="--c: var(${m.color})">${q === "rain" ? m.name + (m.id === "grid" ? ": cells inside" : m.id === "polar" ? ": nodes" : ": random points (faint: outside)") : m.id === "rich" ? m.name + ": dashed, every other point" : m.name}</span>`);
+  $("maplegend").innerHTML = lg.join("");
+  $("maphint").textContent = z > 1 ? `zoom ×${z}: view ${fmt((x1 - x0) * 1000, 3)} m wide` : "click to mark the spot for the zoom";
+}
+
+// ---------------------------------------------------------------- drawing: readout and convergence
+const unitOf = q => q === "area" ? "km²" : q === "length" ? "km" : "m³";
+const scaleOf = q => q === "rain" ? 1000 : 1;   // mm · km² → m³
+function fmtQ(v, q) { if (v === null || !isFinite(v)) return "–"; v *= scaleOf(q); return q === "rain" ? Math.round(v).toLocaleString("en-US") + " m³" : `${v.toFixed(6)} ${unitOf(q)}`; }
+function fmtErr(e, q) { if (!isFinite(e)) return "–"; e *= scaleOf(q); const a = Math.abs(e), sg = e < 0 ? "−" : "+";
+  if (q === "area") { const m2 = a * 1e6; return sg + (m2 >= 1 ? m2.toLocaleString("en-US", { maximumFractionDigits: m2 < 100 ? 2 : 0 }) + " m²" : fmt(m2, 3) + " m²"); }
+  if (q === "length") { const m = a * 1000; return sg + (m >= 0.01 ? m.toLocaleString("en-US", { maximumFractionDigits: m < 10 ? 3 : 1 }) + " m" : fmt(m, 3) + " m"); }
+  return sg + (a >= 1 ? Math.round(a).toLocaleString("en-US") : fmt(a, 3)) + " m³"; }
+function drawTables() {
+  const q = measure(), ms = selected(), ex = S.exact, best = Math.min(...ms.map(m => Math.abs(S.est[m.id].v - ex)));
+  $("readout").innerHTML = ms.map(m => { const E = S.est[m.id], e = E.v - ex;
+    return `<tr><td><span class="name" style="--chip: var(${m.color})"><span class="sw"></span>${m.name}</span></td><td class="num">${fmtQ(E.v, q)}</td>
+      <td class="num${ms.length > 1 && Math.abs(e) === best ? " best" : ""}" title="relative error ${fmt(Math.abs(e / ex), 2)}">${fmtErr(e, q)}${E.se ? ` <span style="color:var(--muted)">(± ${Math.round(E.se * 1000).toLocaleString("en-US")})</span>` : ""}</td></tr>`; }).join("")
+    || `<tr><td colspan="3">Select at least one method.</td></tr>`;
+  const what = q === "area" ? "Area" : q === "length" ? (shape().closed ? "Length of the shoreline" : "Length of the route") : "Rain on the lake";
+  $("readlabel").textContent = `${what} from ${q === "rain" ? S.N.toLocaleString("en-US") + " evaluations" : S.N + " points"}`;
+  $("truth").innerHTML = `Exact: <b>${fmtQ(ex, q)}</b>` + (q === "rain" ? ` (rainfall in mm × area; 1 mm on 1 km² is 1,000 m³). Average depth ${fmt(ex / shape().area, 3)} mm on ${fmt(shape().area, 4)} km².` :
+    q === "area" ? `, that is ${fmt(ex * 100, 4)} ha.` : ".") + (q !== "rain" && NOISE[+$("noise").value] ? ` Points with survey errors σ = ${Math.round(NOISE[+$("noise").value] * 1000)} m.` : "");
+  $("status").textContent = `${shape().closed ? shape().name : "route"} · area ${shape().area ? fmt(shape().area, 4) + " km²" : "–"} · length ${fmt(shape().length, 5)} km`;
+}
+function drawConv() {
+  const q = measure(), kind = $("convkind").value, C = S.conv, ms = selected(), ex = S.exact, ns = C.ns;
+  const sc = scaleOf(q), ulab = q === "area" ? "m²" : q === "length" ? "m" : "m³", toU = v => v * sc * (q === "area" ? 1e6 : q === "length" ? 1e3 : 1);
+  let A;
+  if (kind === "err") {
+    const all = ms.flatMap(m => C.v[m.id].map(v => Math.abs(toU(v - ex)))).filter(v => v > 0 && isFinite(v));
+    let lo = all.length ? 10 ** Math.floor(Math.log10(Math.min(...all)) - 0.2) : 1e-6, hi = all.length ? 10 ** Math.ceil(Math.log10(Math.max(...all)) + 0.2) : 1; if (hi / lo < 100) lo = hi / 100;
+    A = axes($("conv"), ns[0] / 1.4, ns[ns.length - 1] * 1.4, lo, hi, { ylabel: `|error| (${ulab})`, xlabel: q === "rain" ? "evaluations N" : "points N", logx: true, logy: true });
+    for (const m of ms) { const ys = C.v[m.id].map(v => Math.max(lo, Math.abs(toU(v - ex)))); line(A, ns, ys, css(m.color), 2); pts(A, ns, ys, css(m.color), 2.6); }
+  } else {
+    const all = ms.flatMap(m => C.v[m.id].map(v => toU(v))).concat([toU(ex)]).filter(isFinite); let lo = Math.min(...all), hi = Math.max(...all); const p = (hi - lo) * 0.08 || Math.abs(hi) * 1e-3; lo -= p; hi += p;
+    const ulab2 = q === "area" ? "km²" : q === "length" ? "km" : "m³", back = v => q === "rain" ? v : q === "area" ? v / 1e6 : v / 1e3;
+    A = axes($("conv"), ns[0] / 1.4, ns[ns.length - 1] * 1.4, back(lo), back(hi), { ylabel: `estimate (${ulab2})`, xlabel: q === "rain" ? "evaluations N" : "points N", logx: true });
+    line(A, [ns[0] / 1.4, ns[ns.length - 1] * 1.4], [back(toU(ex)), back(toU(ex))], css("--ink"), 1.2, true);
+    for (const m of ms) { const ys = C.v[m.id].map(v => back(toU(v))); line(A, ns, ys, css(m.color), 2); pts(A, ns, ys, css(m.color), 2.6); }
+  }
+  { const { ctx, X, padT, h, dpr } = A; ctx.strokeStyle = css("--ink"); ctx.globalAlpha = 0.45; ctx.setLineDash([3 * dpr, 3 * dpr]); ctx.lineWidth = 1 * dpr; ctx.beginPath(); ctx.moveTo(X(S.N), padT); ctx.lineTo(X(S.N), padT + h); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; }
+  $("convlegend").innerHTML = ms.map(m => `<span style="--c: var(${m.color})">${m.name}</span>`).join("") + `<span class="dash" style="--c: var(--ink)">current N</span>` + (kind === "val" ? `<span class="dash" style="--c: var(--ink)">exact</span>` : "");
+  const slope = m => { const v = C.v[m.id], k = v.length - 1, e1 = Math.abs(v[k - 3] - ex), e2 = Math.abs(v[k - 1] - ex); return e1 > 0 && e2 > 0 ? Math.log(e2 / e1) / Math.log(ns[k - 1] / ns[k - 3]) : NaN; };
+  let note;
+  if (q === "rain") note = "Doubling N: Monte Carlo and the grid gain about a factor √2 each (slope −1/2: the grid is limited by its staircase boundary), polar coordinates gain many digits at each step until rounding error. Monte Carlo is random: the curve wanders around the slope −1/2.";
+  else if (NOISE[+$("noise").value] > 0) note = "With survey errors the error stops falling: more points add more noise. The length even grows, because every random wiggle adds to it.";
+  else if (S.scen === "coast") note = "The estimate keeps growing as the step shrinks: the rough shoreline has detail on every scale down to about 6 m, so there is no limit in sight until N is in the thousands. The area converges anyway.";
+  else note = "Measured slopes (last doublings): " + ms.map(m => `${m.name} ${fmt(slope(m), 2)}`).join(", ") + ". A slope of −2 means doubling N divides the error by 4; −4 means by 16.";
+  $("convnote").textContent = note;
+}
+function drawAll() { drawMap(); drawTables(); drawConv(); }
+
+// ---------------------------------------------------------------- boot
+buildControls();
+const hash = location.hash.replace("#", "");
+loadScenario(SCEN[hash] ? hash : "lake");
+window.addEventListener("hashchange", () => { const h = location.hash.replace("#", ""); if (SCEN[h] && h !== S.scen) loadScenario(h); });
+window.addEventListener("resize", () => drawAll());
+try { window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawAll); } catch (e) {}
+new MutationObserver(drawAll).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+</script>
+</html>
