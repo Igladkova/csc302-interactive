@@ -1097,8 +1097,8 @@ const UI = (() => {
 
 const PAGE = {"title": "Integration and Differentiation", "sub": "Heath Chapter 8 \u00b7 interactive modules", "footer": "<div class=\"fl\"><b>Textbooks:</b> M. T. Heath, <i>Scientific Computing: An Introductory Survey</i>, revised 2nd ed., SIAM, 2018 \u00b7 J. Stewart, D. Clegg and S. Watson, <i>Calculus: Early Transcendentals</i>, 9th ed., Cengage, 2021 \u00b7 S. Boyd and L. Vandenberghe, <a href=\"https://web.stanford.edu/~boyd/vmls/\"><i>Introduction to Applied Linear Algebra: Vectors, Matrices, and Least Squares</i></a> (VMLS), Cambridge University Press, 2018.</div><div class=\"fl\"><b>Disclaimer:</b> Original code written for CSc 302/303 (CCNY); numerics checked against NumPy and SciPy.</div>", "links": "<span class=\"nav\"><a href=\"index.html\">Interactive modules</a> \u00b7 <a href=\"csc302_info.html\">CSc 302 Info</a> \u00b7 <a href=\"csc303_info.html\">CSc 303 Info</a> \u00b7 <a href=\"multivariable_calculus.html\">Calc pages</a> \u00b7 <a href=\"unit_summaries.html\">Unit summaries</a></span>", "videos": {}};
 /* Chapter 8 modules not covered by the Integration Explorer: finite difference approximations, numerical
-   differentiation of data, cancellation of errors in Newton-Cotes rules, Richardson
-   extrapolation, Romberg integration and Monte Carlo integration in 1-D and 2-D. Heath §8.3, §8.4.4, §8.6-8.7. */
+   differentiation of data, cancellation of errors in Newton-Cotes rules, infinite intervals (change of variables), Richardson
+   extrapolation, Romberg integration and Monte Carlo integration in 1-D and 2-D. Heath §8.3, §8.4.2, §8.4.4, §8.6-8.7. */
 (() => {
   const fmt = N.fmt, el = UI.el;
   const FUN = [["sin(x)", "sin x"], ["exp(x)", "eˣ"], ["x^3 - 2*x", "x³ − 2x"], ["sqrt(x)", "√x"], ["1/(1 + 25*x^2)", "1/(1 + 25x²)"], ["log(x)", "ln x"]];
@@ -1264,6 +1264,80 @@ const PAGE = {"title": "Integration and Differentiation", "sub": "Heath Chapter 
     },
   };
 
+  /* ---------- infinite intervals: change of variables onto [0, 1] ---------- */
+  const glCache = {};
+  function leggauss01(n) {   // n-point Gauss–Legendre nodes and weights on [0, 1] (Newton's method on P_n)
+    if (glCache[n]) return glCache[n];
+    const t = [], w = [];
+    for (let i = 1; i <= n; i++) {
+      let x = Math.cos(Math.PI * (i - 0.25) / (n + 0.5)), dp = 1;
+      for (let it = 0; it < 100; it++) {
+        let p0 = 1, p1 = x; for (let k = 2; k <= n; k++) { const p2 = ((2 * k - 1) * x * p1 - (k - 1) * p0) / k; p0 = p1; p1 = p2; }
+        const pn = n === 1 ? x : p1, pm = n === 1 ? 1 : p0; dp = n * (x * pn - pm) / (x * x - 1);
+        const dx = pn / dp; x -= dx; if (Math.abs(dx) < 1e-16) break;
+      }
+      t.push((1 - x) / 2); w.push(1 / ((1 - x * x) * dp * dp));   // weight on [−1, 1] is 2/((1 − x²)P′²); halved for [0, 1]
+    }
+    return (glCache[n] = { t, w });
+  }
+  const infinite = {
+    id: "infinite-interval", title: "Infinite intervals: change of variables",
+    ref: "Heath §8.4.2 (unbounded intervals) · demo notebook demo_infinite_interval_quadrature.ipynb",
+    desc: `<p>A rule written for [0, 1] can integrate over [0, ∞) after the substitution x = φ(t), with φ(0) = 0 and φ(t) → ∞ as t → 1:
+      ∫₀<sup>∞</sup> f(x) dx = ∫₀¹ g(t) dt with g(t) = f(φ(t)) φ′(t). Three maps, each with a scale L (about where f has its bulk):</p>
+      <ul><li><b>algebraic</b> x = L t/(1 − t): for f ~ x<sup>−α</sup> with α ≥ 2;</li>
+      <li><b>logarithmic</b> x = −L ln(1 − t): for f ~ e<sup>−x/L</sup> (then g is constant);</li>
+      <li><b>power</b> x = L[(1 − t)<sup>−m</sup> − 1]: for f ~ x<sup>−α</sup>, with m = 1/(α − 1).</li></ul>
+      <p>The rule here is n-point Gauss–Legendre on [0, 1]: an open rule, so g(1) is never evaluated. The method converges fast when g stays smooth and bounded up to t = 1.
+      <code>scipy.integrate.quad(f, 0, np.inf)</code> does the same thing internally (the algebraic map with L = 1, plus adaptive Gauss–Kronrod), and it does not choose L for you.</p>`,
+    tries: ["e<sup>−x</sup> with the logarithmic map: g(t) = 1, exact with one node.", "1/(1 + x²): the algebraic map gives a smooth g; the logarithmic map leaves a spike at t = 1.",
+      "(1 + x)<sup>−3/2</sup>: algebraic converges like 1/n; the power map with m = 2 is exact.", "e<sup>−x/50</sup> and the bump at x = 20: compare L = 1 with L = 20 or 50 and watch where the nodes land.",
+      "sin x / x: no map helps; the oscillations pile up at t = 1."],
+    init(ctx) {
+      const plot = ctx.plot("f(x) and where the nodes x = φ(tᵢ) land (red)", { aspect: "16 / 7" }), gp = ctx.plot("g(t) = f(φ(t)) φ′(t) on [0, 1) and the Gauss nodes", { aspect: "16 / 7" });
+      const conv = ctx.plot("|error| versus the number of nodes, for the three maps", { aspect: "16 / 7", logy: true });
+      const P = [["exp(-x)", 1, "e^(−x): exponential decay, = 1", 8, 1], ["1/(1 + x^2)", Math.PI / 2, "1/(1 + x²): power decay α = 2, = π/2", 10, 1],
+        ["(1 + x)^(-1.5)", 2, "(1 + x)^(−3/2): slow decay α = 3/2, = 2", 20, 1], ["x^3*exp(-x)/(1 - exp(-x))", Math.PI ** 4 / 15, "Planck x³/(eˣ − 1), = π⁴/15", 20, 3],
+        ["exp(-x/50)", 50, "e^(−x/50): wide scale, = 50", 300, 50], ["exp(-(x - 20)^2)", Math.sqrt(Math.PI), "e^(−(x − 20)²): bump at x = 20, = √π", 40, 20],
+        ["sin(x)/x", Math.PI / 2, "sin x / x: oscillatory, = π/2", 40, 1]];
+      const sel = UI.select({ label: "Integral over [0, ∞)", options: P.map((p, i) => [String(i), p[2]]) }, () => { L.value = P[+sel.value][4]; ctx.redraw(); });
+      const map = UI.select({ label: "Map x = φ(t)", options: [["alg", "algebraic  x = L t/(1 − t)"], ["log", "logarithmic  x = −L ln(1 − t)"], ["pow", "power  x = L[(1 − t)^(−m) − 1]"]] }, () => ctx.redraw());
+      const L = UI.slider({ label: "scale L", min: 0.1, max: 100, log: true, value: 1, fmt: v => fmt(v, 3) }, () => ctx.redraw());
+      const m = UI.slider({ label: "power m", min: 0.25, max: 4, step: 0.25, value: 2, fmt: v => v }, () => ctx.redraw());
+      const n = UI.slider({ label: "Gauss nodes n", min: 1, max: 100, step: 1, value: 20, fmt: v => v }, () => ctx.redraw());
+      ctx.add(sel, map, L, m, n); const out = ctx.readout("Result");
+      const phi = (k, Lv, mv) => k === "alg" ? [t => Lv * t / (1 - t), t => Lv / (1 - t) ** 2]
+        : k === "log" ? [t => -Lv * Math.log1p(-t), t => Lv / (1 - t)] : [t => Lv * ((1 - t) ** (-mv) - 1), t => Lv * mv * (1 - t) ** (-mv - 1)];
+      const G = (f, k, Lv, mv) => { const [p, dp] = phi(k, Lv, mv); return t => { const x = p(t), v = f(x) * dp(t); return Number.isFinite(v) ? v : 0; }; };
+      const Q = (g, nn) => { const { t, w } = leggauss01(nn); let s = 0; for (let i = 0; i < nn; i++) s += w[i] * g(t[i]); return s; };
+      return () => {
+        const [src, ex, , xmax] = P[+sel.value], f = N.compile(N.parse(src), ["x"]), k = map.value, Lv = L.value, mv = m.value, nn = n.value;
+        m.el.hidden = k !== "pow";
+        const g = G(f, k, Lv, mv), [p] = phi(k, Lv, mv), { t } = leggauss01(nn), xs = t.map(p);
+        const fv = []; for (let i = 0; i <= 300; i++) { const v = f(1e-9 + xmax * i / 300); if (Number.isFinite(v)) fv.push(v); }
+        const yr = UI.range(fv.concat([0]), 0.12); plot.view(0, xmax, yr[0] - 0.12 * (yr[1] - yr[0]), yr[1]).begin("x");
+        plot.fn(x => f(Math.max(x, 1e-9)), 0, xmax, { color: "--exact", width: 2.2 });
+        const inside = xs.filter(x => x <= xmax); plot.pts(inside, inside.map(() => yr[0] - 0.06 * (yr[1] - yr[0])), { color: "--err", r: 3 });
+        plot.note(`${inside.length} of ${nn} nodes in [0, ${xmax}]; largest node x = ${fmt(Math.max(...xs), 3)}`, { right: true }).end();
+        const ts = [...Array(401).keys()].map(i => i / 400 * 0.999), gs = ts.map(g), fin = gs.filter(Number.isFinite).map(Math.abs).sort((a, b) => a - b);
+        const cap = Math.max(fin[Math.floor(fin.length * 0.97)] * 1.6, 1e-12), gl = gs.map(v => Math.max(-cap, Math.min(cap, v))), gyr = UI.range(gl.concat([0]), 0.1);
+        gp.view(0, 1, gyr[0], gyr[1]).begin("t");
+        gp.line(ts, gl, { color: "--c1", width: 2 }).pts(t, t.map(tt => Math.max(-cap, Math.min(cap, g(tt)))), { color: "--err", r: 3 });
+        if (Math.abs(g(0.9999)) > 3 * Math.max(...fin.slice(0, Math.floor(fin.length * 0.9)))) gp.note("g is unbounded near t = 1 (clipped): slow convergence", { color: "--err", bold: true });
+        gp.end();
+        const ns = [...Array(50).keys()].map(i => 2 * i + 2), cols = { alg: "--c1", log: "--c2", pow: "--c3" }, errs = {};
+        for (const kk of ["alg", "log", "pow"]) { const gg = G(f, kk, Lv, mv); errs[kk] = ns.map(q => Math.max(Math.abs(Q(gg, q) - ex), 1e-17)); }
+        const allE = Object.values(errs).flat(), lo = Math.max(1e-17, Math.min(...allE) / 3), hi = Math.max(...allE, 1e-8) * 3;
+        conv.view(0, 101, lo, hi).begin("n", "|error|");
+        for (const kk of ["alg", "log", "pow"]) conv.line(ns, errs[kk], { color: cols[kk], width: kk === k ? 2.6 : 1.4, alpha: kk === k ? 1 : 0.7 });
+        conv.vline(nn, { color: "--err", dash: [3, 3], width: 1 }).note("algebraic", { color: "--c1", bold: true, right: true }).note("logarithmic", { color: "--c2", bold: true, right: true, line: 1 })
+          .note(`power, m = ${mv}`, { color: "--c3", bold: true, right: true, line: 2 }).end();
+        const val = Q(g, nn), rows = [5, 10, 20, 40, 80].map(q => [q, ...["alg", "log", "pow"].map(kk => fmt(Math.abs(Q(G(f, kk, Lv, mv), q) - ex), 2))]);
+        out.innerHTML = `Q<sub>${nn}</sub> = ${fmt(val, 14)}\nexact = ${fmt(ex, 14)}\nerror = ${fmt(val - ex, 3)}\n\n` + UI.table(["n", "algebraic", "log", `power (m = ${mv})`], rows);
+      };
+    },
+  };
+
   /* ---------- Monte Carlo ---------- */
   function mcModule(two) {
     return {
@@ -1318,7 +1392,7 @@ const PAGE = {"title": "Integration and Differentiation", "sub": "Heath Chapter 
     ref: "Integration Explorer · Heath §8.3.1, §8.3.3, §8.3.5–8.3.6", embed: "integration_explorer.html",
   };
 
-  UI.page(Object.assign({}, PAGE, { modules: [fda, nderiv, cancel, explorerLink, richardson, romberg, mcModule(false), mcModule(true)] }));
+  UI.page(Object.assign({}, PAGE, { modules: [fda, nderiv, cancel, explorerLink, infinite, richardson, romberg, mcModule(false), mcModule(true)] }));
 })();
 
 </script>

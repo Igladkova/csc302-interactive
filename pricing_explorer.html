@@ -1,0 +1,772 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Best Price from Noisy Sales</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Spline+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Revenue-maximizing price: fit a demand curve D(p) to noisy weekly sales by linear least squares, then maximize
+   the fitted revenue R(p) = p·D(p) over the allowed prices [a, b] by golden-section search, Newton's method on R'(p) = 0,
+   grid search, or a safeguarded combination that also compares the endpoints.
+   Based on the CSc 301 (Fall 2026) final project of Aung Latt (see the acknowledgment at the bottom of the page).
+   Layout follows logistic_regression_explorer.html: three figures in one row, controls below, "Try this" at the bottom. */
+:root {
+  --bg: #F6F8FB; --surface: #FFFFFF; --ink: #1F2433; --muted: #5B6478; --line: #D9DEE7; --focus: #0072B2;
+  --truth: #1F2433; --data: #5B6478; --m-lin: #D55E00; --m-quad: #0072B2;
+  --m-golden: #E69F00; --m-newton: #009E73; --m-grid: #7C8597; --m-safe: #CC79A7;
+  --grid: #E8ECF2; --band: #F1E3C4; --concave: #E3EEF8; --ghost: #7C8597;
+  --ok: #1E7F4F; --warn: #A35A00; --bad: #B3261E;
+  --display: "Spline Sans", "Segoe UI", system-ui, sans-serif;
+  --body: "Spline Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121722; --surface: #1A2130; --ink: #E6EAF2; --muted: #9AA4B8; --line: #2D3648; --focus: #56B4E9;
+  --truth: #E6EAF2; --data: #9AA4B8; --m-lin: #FF8A4C; --m-quad: #56B4E9;
+  --m-golden: #F5B935; --m-newton: #2DC79A; --m-grid: #8892A6; --m-safe: #E39BC6;
+  --grid: #222A3A; --band: #3A3220; --concave: #1E2E44; --ghost: #8892A6;
+  --ok: #5BD69A; --warn: #F5B935; --bad: #FF7A70; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #121722; --surface: #1A2130; --ink: #E6EAF2; --muted: #9AA4B8; --line: #2D3648; --focus: #56B4E9;
+  --truth: #E6EAF2; --data: #9AA4B8; --m-lin: #FF8A4C; --m-quad: #56B4E9;
+  --m-golden: #F5B935; --m-newton: #2DC79A; --m-grid: #8892A6; --m-safe: #E39BC6;
+  --grid: #222A3A; --band: #3A3220; --concave: #1E2E44; --ghost: #8892A6;
+  --ok: #5BD69A; --warn: #F5B935; --bad: #FF7A70; color-scheme: dark }
+
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { background: var(--bg); color: var(--ink); font: 15px/1.5 var(--body); margin: 0 }
+.wrap { max-width: 1560px; margin: 0 auto; padding-inline: 20px; padding-block: 14px 28px; display: grid; gap: 12px }
+header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 20px }
+h1 { font: 700 1.55rem/1.15 var(--display); margin: 0; letter-spacing: -0.01em; text-wrap: balance }
+.sub { color: var(--muted); margin: 0; font-size: 0.92rem }
+.scenario { display: grid; gap: 2px; border-left: 3px solid var(--focus); padding-left: 10px }
+.problem { margin: 0; max-width: 72em; font-size: 0.95rem; line-height: 1.5 }
+.hat { display: inline-block; position: relative } .hat::before { content: "\02C6"; position: absolute; left: 0; right: 0; top: 0.08em; text-align: center; line-height: 1 } th .hat::before { top: -0.28em }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-width: 0 }
+canvas { display: block; width: 100%; touch-action: none }
+#data, #rev { aspect-ratio: 4 / 3; border-radius: 6px; max-width: 100%; cursor: crosshair }
+#chart { aspect-ratio: 16 / 9; max-width: 100% }
+.readout table { font-size: 0.8rem } .readout th, .readout td { padding: 4px 5px } .readout th { white-space: normal; vertical-align: bottom } .readout td.sub { color: var(--muted); font-size: 0.75rem; padding-top: 0 }
+.hint { display: flex; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap; font-size: 0.85rem; color: var(--muted); margin-top: 8px }
+.mono, td.num, .val { font-family: var(--mono); font-variant-numeric: tabular-nums }
+.eq { font-family: var(--mono); font-size: 0.84rem; color: var(--muted); margin-top: 6px; overflow-wrap: anywhere }
+.note { font-size: 0.9rem; margin-top: 6px }
+.small-note { color: var(--muted); font-size: 0.82rem }
+.section-label { font-size: 0.72rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px }
+select, button, input[type=range] { font: inherit; color: inherit }
+select { width: 100%; padding: 7px 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg) }
+.methods { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px }
+.chip { display: flex; align-items: center; gap: 8px; padding: 6px 9px; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; user-select: none; font-size: 0.9rem }
+.chip input { accent-color: var(--chip); margin: 0 }
+.chip .sw { width: 14px; height: 4px; border-radius: 2px; background: var(--chip); flex: none }
+.chip:has(input:checked) { border-color: var(--chip) }
+.row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 10px }
+.row label { font-size: 0.9rem }
+.row input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--focus) }
+.check { display: flex; align-items: center; gap: 8px; font-size: 0.9rem }
+.check input { accent-color: var(--focus); margin: 0 }
+.settings { display: grid; gap: 10px }
+fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px 8px; margin: 0; display: grid; gap: 6px; min-width: 0 }
+legend { font-size: 0.8rem; font-weight: 600; padding: 0 4px; color: var(--muted) }
+.play { display: flex; flex-wrap: wrap; gap: 8px }
+button { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); cursor: pointer; font-weight: 600 }
+button.primary { background: var(--ink); color: var(--surface); border-color: var(--ink) }
+button.small { padding: 4px 10px; font-size: 0.85rem }
+button:focus-visible, select:focus-visible, input:focus-visible, .chip:focus-within { outline: 2px solid var(--focus); outline-offset: 2px }
+.tablewrap { overflow-x: auto }
+table { border-collapse: collapse; width: 100%; font-size: 0.86rem }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap }
+th { font-weight: 600; color: var(--muted); font-size: 0.75rem; letter-spacing: 0.04em; text-transform: uppercase }
+td.num { text-align: right }
+.name { display: flex; align-items: center; gap: 8px }
+.name .sw { width: 14px; height: 4px; border-radius: 2px; background: var(--chip) }
+.pill { display: inline-block; white-space: normal; max-width: 15em; padding: 1px 8px; border-radius: 8px; font-size: 0.75rem; font-weight: 600; border: 1px solid currentColor }
+.pill.run { color: var(--muted) } .pill.ok { color: var(--ok) } .pill.bad { color: var(--bad) } .pill.max { color: var(--warn) }
+.try { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; font-size: 0.9rem }
+.try b { font-weight: 600 }
+.legendline { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.8rem; color: var(--muted) }
+.legendline span::before { content: ""; display: inline-block; width: 16px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; background: var(--c) }
+.legendline span.dash::before { background: repeating-linear-gradient(90deg, var(--c) 0 5px, transparent 5px 8px) }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 8px }
+.toolbar select { width: auto }
+.figs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start }
+.figs > .panel { height: 100% }
+.controls { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: start; gap: 10px 12px }
+.controls .col { display: grid; gap: 10px; align-content: start; min-width: 0 }
+.ack { font-size: 0.88rem; color: var(--muted) }
+.ack b { color: var(--ink); font-weight: 600 }
+@media (max-width: 1180px) { .figs { grid-template-columns: repeat(2, minmax(0, 1fr)) } .controls { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
+@media (max-width: 760px) { .figs, .controls { grid-template-columns: minmax(0, 1fr) } .wrap { padding-inline: 16px } }
+</style>
+
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Best Price from Noisy Sales</h1>
+      <p class="sub">Fit a demand curve D(p) to weekly sales by least squares, then find the price that maximizes the revenue R(p) = p · D(p) over the allowed prices [a, b]</p>
+    </div>
+  </header>
+  <p class="problem"><b>The problem.</b> A seller faces a basic trade-off: a higher price earns more on each unit sold, but usually sells fewer units. If D(p) is the weekly demand at price p, the weekly revenue is R(p) = p · D(p), and the best allowed price maximizes it, either at an interior stationary point or at an endpoint of the allowed range [a, b]. In practice D is unknown: a small business may have only a few dozen weeks of sales, blurred by random variation. The seller fits a demand model to the sales by least squares and maximizes the fitted revenue, and four errors enter the answer: noise in the data, the error of the demand model, stopping the iteration, and rounding. Which of them actually limits the accuracy of the best price?</p>
+  <div class="scenario"><p class="sub mono" id="status">ready</p><p class="problem" id="scennote"></p></div>
+
+  <div class="figs">
+    <div class="panel">
+      <p class="section-label">Sales data and demand fits</p>
+      <canvas id="data" aria-label="Weekly sales at each tested price, the true demand curve and the fitted demand curves"></canvas>
+      <div class="hint"><span id="cursor1" class="mono">p = –</span><span>● sales q<sub>i</sub> · dashed: true D(p) · axis: the tested prices</span></div>
+      <div class="legendline" id="fitlegend"></div>
+      <div class="eq" id="formula"></div>
+    </div>
+    <div class="panel">
+      <p class="section-label">Revenue R(p) = p · D(p) over the allowed prices [a, b]</p>
+      <canvas id="rev" aria-label="True and fitted revenue curves with the optimizers' iterates. Click to set Newton's starting price."></canvas>
+      <div class="hint"><span id="cursor2" class="mono">p = –</span><span>★ true best price p* · ◆ best price of each fit · blue bar: fitted R concave (R″ &lt; 0) · click sets Newton's start p₀</span></div>
+      <div class="legendline" id="revlegend"></div>
+    </div>
+    <div class="panel">
+      <div class="toolbar">
+        <p class="section-label" style="margin:0">View</p>
+        <select id="view" aria-label="What the third figure shows">
+          <option value="conv">Convergence of the optimizers</option>
+          <option value="mc">Monte Carlo: spread of the fitted best price</option>
+        </select>
+      </div>
+      <canvas id="chart" aria-label="Convergence chart or Monte Carlo histogram"></canvas>
+      <div class="legendline" id="chartlegend"></div>
+      <p class="section-label" style="margin-top:14px">Readout</p>
+      <div class="tablewrap readout"><table>
+        <thead id="readhead"></thead>
+        <tbody id="readout"></tbody>
+      </table></div>
+      <div class="note small-note" id="readnote"></div>
+    </div>
+  </div>
+
+  <div class="panel controls">
+    <div class="col">
+      <div>
+        <p class="section-label">Playback</p>
+        <div class="play">
+          <button class="primary" id="playbtn">Play</button>
+          <button id="stepbtn">Step</button>
+          <button id="finishbtn">Finish</button>
+          <button id="resetbtn">Reset</button>
+        </div>
+        <div class="row" style="margin-top:8px"><label for="speed">speed</label><span class="val" id="speedval"></span><input type="range" id="speed" min="1" max="20" step="1" value="3"></div>
+      </div>
+      <div>
+        <p class="section-label">Scenario</p>
+        <select id="scen" aria-label="Scenario"></select>
+      </div>
+      <fieldset>
+        <legend>Monte Carlo</legend>
+        <div class="row"><label for="trials">data sets</label><span class="val" id="trialsval"></span><input type="range" id="trials" min="100" max="5000" step="100" value="2000"></div>
+        <div class="play"><button class="small" id="mcbtn">Run Monte Carlo</button></div>
+        <p class="note small-note" style="margin:0">Refits with new noise on the same prices; records each fit's exact best price.</p>
+      </fieldset>
+    </div>
+    <div class="col">
+      <fieldset>
+        <legend>Sales data</legend>
+        <label for="truth" class="small-note" style="margin:0">true demand (unknown to the seller)</label>
+        <select id="truth"><option value="exp">D(p) = 500 e^(−0.08p)</option><option value="quad">D(p) = 500 − 25p + 0.35p²</option></select>
+        <div class="row"><label for="sigma">noise σ (units/week)</label><span class="val" id="sigmaval"></span><input type="range" id="sigma" min="0" max="60" step="1" value="10"></div>
+        <div class="row"><label for="m">weeks observed m</label><span class="val" id="mval"></span><input type="range" id="m" min="3" max="200" step="1" value="30"></div>
+        <div class="row"><label for="lo">lowest tested price</label><span class="val" id="loval"></span><input type="range" id="lo" min="1" max="50" step="0.5" value="6"></div>
+        <div class="row"><label for="hi">highest tested price</label><span class="val" id="hival"></span><input type="range" id="hi" min="1" max="50" step="0.5" value="24"></div>
+        <div class="play"><button class="small" id="resamplebtn">New sample</button><button class="small" id="restorebtn">Restore scenario</button></div>
+      </fieldset>
+    </div>
+    <div class="col">
+      <fieldset>
+        <legend>Demand model (least squares)</legend>
+        <div class="methods" id="models"></div>
+        <label for="optmodel" class="small-note" style="margin:0">optimizers maximize the revenue of</label>
+        <select id="optmodel"><option value="1">the linear fit</option><option value="2">the quadratic fit</option></select>
+        <label for="solver" class="small-note" style="margin:0">least-squares solver</label>
+        <select id="solver"><option value="qr">Householder QR, centered basis t = (p − mid)/half-width</option><option value="ne">normal equations + Cholesky, raw basis 1, p, p²</option></select>
+        <div class="note small-note" id="fitnote"></div>
+      </fieldset>
+    </div>
+    <div class="col settings">
+      <fieldset>
+        <legend>Search</legend>
+        <div class="row"><label for="a">allowed prices: a</label><span class="val" id="aval"></span><input type="range" id="a" min="1" max="60" step="0.5" value="6"></div>
+        <div class="row"><label for="b">allowed prices: b</label><span class="val" id="bval"></span><input type="range" id="b" min="1" max="60" step="0.5" value="24"></div>
+        <div class="methods" id="methods"></div>
+        <div class="row"><label for="tol">tolerance (price)</label><span class="val" id="tolval"></span><input type="range" id="tol" min="-14" max="-1" step="0.1" value="-2.301"></div>
+        <div class="row"><label for="p0">Newton start p₀</label><span class="val" id="p0val"></span><input type="range" id="p0" min="0" max="60" step="0.25" value="15"></div>
+        <div class="row"><label for="gridn">grid points N</label><span class="val" id="gridnval"></span><input type="range" id="gridn" min="11" max="4001" step="10" value="1801"></div>
+      </fieldset>
+    </div>
+  </div>
+
+  <div class="panel">
+    <p class="section-label">Try this</p>
+    <ol class="try" id="trylist">
+      <li><a href="#case">Case study</a>: the quadratic fit puts the best price at $11.70, the linear fit at $13.93, and the true best price is $12.50. Under “optimizers maximize the revenue of”, choose the linear fit: the linear fit is wrong in shape, so its best price stays biased however long the search runs. Press <b>New sample</b> a few times and watch both diamonds move.</li>
+      <li><a href="#optimizers">Golden section vs Newton</a>: with tolerance 5 × 10<sup>−3</sup>, golden section needs 20 evaluations (error 7.7 × 10<sup>−4</sup>), Newton 6 (error 10<sup>−10</sup>, quadratic convergence), and the grid 1801 (error 4.3 × 10<sup>−3</sup>, half a grid step). Drag the tolerance down to 10<sup>−12</sup>: golden section stalls near the dotted line δ ≈ 2.6 × 10<sup>−7</sup>, because R is flat at the top and comparisons of R(p) cannot tell prices that close apart.</li>
+      <li><a href="#newton-min">Newton converges to a minimum</a>: from p₀ = $25, Newton jumps to $62.50 and then settles at $33.33, the <i>minimum</i> of the revenue. Click the revenue panel left of $23.81 (the end of the blue concave band) to restart Newton there: it finds the maximum. The safeguarded method rejects Newton’s answer because R″ &gt; 0 there and runs golden section on the concave interval instead.</li>
+      <li><a href="#two-peaks">Two peaks</a>: on [$6, $45] golden section returns $14.29, but R($45) = 3769 is larger than R($14.29) = 3061. Golden section assumes one peak; the safeguarded method also compares the endpoints and returns $45. In a real report, a best price at the edge of the allowed range means the model is being extrapolated: the quadratic demand curve turns upward above $35.71.</li>
+      <li><a href="#noise">Noisy data</a>: with σ = 20 the linear model has bias +$1.48 and RMSE $1.55; the quadratic model is nearly unbiased (−$0.27) but its RMSE is $2.30, far above the first-order prediction $0.83, because 3.5% of the data sets put the best price at the endpoint $24 (the spike on the right). Lower σ to 10 and run the Monte Carlo again: now the quadratic model wins.</li>
+      <li><a href="#design">Where to test prices</a>: all test prices are above $16, and the sensitivity K of the quadratic model grows from 0.039 to 0.31, eight times larger. Its bias is now +$1.03 and its RMSE $2.74; the linear model is off by $3.80. Set the lowest tested price back to $6 and rerun: testing prices on both sides of the optimum matters more than the number of weeks.</li>
+      <li>Switch the least-squares solver to normal equations in the raw basis 1, p, p². The condition number of A is about 2500 instead of 3.6, so cond(AᵀA) ≈ 6 × 10<sup>6</sup>; the best price still agrees with QR to about 10<sup>−12</sup> here. With test prices $16–$24 the raw-basis condition number is 3.3 × 10<sup>4</sup>, about 10<sup>9</sup> for AᵀA.</li>
+    </ol>
+  </div>
+
+  <div class="panel ack">
+    <p class="section-label">Acknowledgment</p>
+    <p style="margin:0">This module is based on the CSc 301 (Fall 2026) final project <b>“Revenue-Maximizing Price: Least-Squares Demand Fitting and One-Dimensional Optimization”</b> by <b>Aung Latt</b>, The City College of New York, and is included with the student's permission.</p>
+  </div>
+</div>
+
+<script>
+// ======== CORE (pure numerics; no DOM) ========
+"use strict";
+const EPS = 2.220446049250313e-16;
+function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function gauss(R) { const u = Math.max(R(), 1e-12), v = R(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+
+// true demand curves D(p) with D'(p), D''(p)
+const TRUTH = {
+  exp: { label: "D(p) = 500 e<sup>−0.08p</sup>", D: p => 500 * Math.exp(-0.08 * p), D1: p => -40 * Math.exp(-0.08 * p), D2: p => 3.2 * Math.exp(-0.08 * p) },
+  quad: { label: "D(p) = 500 − 25p + 0.35p²", D: p => 500 - 25 * p + 0.35 * p * p, D1: p => -25 + 0.7 * p, D2: p => 0.7 },
+};
+const revTrue = (T, p) => p * T.D(p);
+// maximizer of the true revenue on [a, b]: dense sampling, then Newton on R'(p) = D + pD', kept inside [a, b]
+function trueOpt(T, a, b) {
+  let best = a, fb = -Infinity;
+  for (let i = 0; i <= 4000; i++) { const p = a + (b - a) * i / 4000, f = revTrue(T, p); if (f > fb) { fb = f; best = p; } }
+  let p = best;
+  for (let k = 0; k < 60 && p > a && p < b; k++) {
+    const g = T.D(p) + p * T.D1(p), h = 2 * T.D1(p) + p * T.D2(p);
+    if (!(h < 0)) break;
+    const q = Math.min(b, Math.max(a, p - g / h)); if (Math.abs(q - p) < 1e-15 * Math.max(1, Math.abs(p))) { p = q; break; } p = q;
+  }
+  if (revTrue(T, a) > revTrue(T, p)) p = a; if (revTrue(T, b) > revTrue(T, p)) p = b;
+  return p;
+}
+
+// ---------------------------------------------------------------- least squares
+// design matrix in the basis t^j, t = (p − pm)/ph (centered basis) or t = p (raw basis: pm = 0, ph = 1)
+function design(P, d, pm, ph) { return P.map(p => { const t = (p - pm) / ph, r = []; for (let j = 0; j <= d; j++) r.push(t ** j); return r; }); }
+function householderQR(A) {   // returns R (n×n) and a function applying Qᵀ to a vector
+  const m = A.length, n = A[0].length, M = A.map(r => r.slice()), V = [];
+  for (let k = 0; k < n; k++) {
+    let s = 0; for (let i = k; i < m; i++) s += M[i][k] ** 2; s = Math.sqrt(s);
+    const alpha = M[k][k] > 0 ? -s : s;           // sign chosen to avoid cancellation
+    const v = new Array(m).fill(0); for (let i = k; i < m; i++) v[i] = M[i][k]; v[k] -= alpha;
+    const vv = v.reduce((a, x) => a + x * x, 0); V.push([v, vv]);
+    if (vv === 0) continue;
+    for (let j = k; j < n; j++) { let t = 0; for (let i = k; i < m; i++) t += v[i] * M[i][j]; t = 2 * t / vv; for (let i = k; i < m; i++) M[i][j] -= t * v[i]; }
+  }
+  const R = []; for (let i = 0; i < n; i++) { R.push([]); for (let j = 0; j < n; j++) R[i].push(j >= i ? M[i][j] : 0); }
+  const QT = y => { const z = y.slice(); for (const [v, vv] of V) { if (vv === 0) continue; let t = 0; for (let i = 0; i < z.length; i++) t += v[i] * z[i]; t = 2 * t / vv; for (let i = 0; i < z.length; i++) z[i] -= t * v[i]; } return z; };
+  return { R, QT };
+}
+function backsub(R, y) { const n = R.length, x = new Array(n); for (let i = n - 1; i >= 0; i--) { let s = y[i]; for (let k = i + 1; k < n; k++) s -= R[i][k] * x[k]; x[i] = s / R[i][i]; } return x; }
+function forwardsubT(R, g) { const n = R.length, z = new Array(n); for (let i = 0; i < n; i++) { let s = g[i]; for (let k = 0; k < i; k++) s -= R[k][i] * z[k]; z[i] = s / R[i][i]; } return z; }   // solves Rᵀz = g
+function cholSolve(G, b) {   // Cholesky G = LLᵀ, then two triangular solves; null if not positive
+  const n = b.length, L = G.map(r => r.map(() => 0));
+  for (let j = 0; j < n; j++) { let s = G[j][j]; for (let k = 0; k < j; k++) s -= L[j][k] ** 2; if (!(s > 0)) return null; L[j][j] = Math.sqrt(s);
+    for (let i = j + 1; i < n; i++) { let t = G[i][j]; for (let k = 0; k < j; k++) t -= L[i][k] * L[j][k]; L[i][j] = t / L[j][j]; } }
+  const y = new Array(n); for (let i = 0; i < n; i++) { let s = b[i]; for (let k = 0; k < i; k++) s -= L[i][k] * y[k]; y[i] = s / L[i][i]; }
+  const x = new Array(n); for (let i = n - 1; i >= 0; i--) { let s = y[i]; for (let k = i + 1; k < n; k++) s -= L[k][i] * x[k]; x[i] = s / L[i][i]; }
+  return x;
+}
+function svals2(A) {   // singular values of a tall m×n matrix (n ≤ 3) from the eigenvalues of RᵀR, R from QR (so no squaring of A's columns)
+  const { R } = householderQR(A), n = R.length, G = [];
+  for (let i = 0; i < n; i++) { G.push([]); for (let j = 0; j < n; j++) { let s = 0; for (let k = 0; k < n; k++) s += R[k][i] * R[k][j]; G[i].push(s); } }
+  return jacobi(G).map(x => Math.sqrt(Math.max(x, 0)));
+}
+function jacobi(A) {
+  const n = A.length, a = A.map(r => r.slice());
+  for (let sweep = 0; sweep < 60; sweep++) {
+    let off = 0; for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) off += a[i][j] ** 2; if (off < 1e-300) break;
+    for (let p = 0; p < n; p++) for (let q = p + 1; q < n; q++) {
+      if (Math.abs(a[p][q]) < 1e-300) continue;
+      const th = (a[q][q] - a[p][p]) / (2 * a[p][q]), t = Math.sign(th || 1) / (Math.abs(th) + Math.sqrt(th * th + 1)), c = 1 / Math.sqrt(t * t + 1), s = t * c;
+      for (let k = 0; k < n; k++) { const x = a[k][p], y = a[k][q]; a[k][p] = c * x - s * y; a[k][q] = s * x + c * y; }
+      for (let k = 0; k < n; k++) { const x = a[p][k], y = a[q][k]; a[p][k] = c * x - s * y; a[q][k] = s * x + c * y; }
+    }
+  }
+  return a.map((r, i) => r[i]);
+}
+// fit D(p) ≈ Σ α_j t^j by least squares; solver "qr" (Householder QR, centered basis) or "ne" (normal equations + Cholesky, raw basis)
+function fit(P, q, d, solver, lo, hi) {
+  const centered = solver === "qr", pm = centered ? (lo + hi) / 2 : 0, ph = centered ? Math.max((hi - lo) / 2, 1e-9) : 1;
+  const A = design(P, d, pm, ph), n = d + 1;
+  let a, R;
+  const qr = householderQR(A); R = qr.R;
+  if (solver === "qr") a = backsub(R, qr.QT(q).slice(0, n));
+  else {
+    const G = [], b = [];
+    for (let i = 0; i < n; i++) { G.push([]); let s = 0; for (let k = 0; k < P.length; k++) s += A[k][i] * q[k]; b.push(s);
+      for (let j = 0; j < n; j++) { let t = 0; for (let k = 0; k < P.length; k++) t += A[k][i] * A[k][j]; G[i].push(t); } }
+    a = cholSolve(G, b); if (!a) a = backsub(R, qr.QT(q).slice(0, n));
+  }
+  return { d, pm, ph, a, R, solver };
+}
+// the fitted model: D, R = pD and their derivatives in p
+function Dm(M, p) { const t = (p - M.pm) / M.ph; let s = 0; for (let j = M.d; j >= 0; j--) s = s * t + M.a[j]; return s; }
+function D1m(M, p) { const t = (p - M.pm) / M.ph; let s = 0; for (let j = M.d; j >= 1; j--) s = s * t + j * M.a[j]; return s / M.ph; }
+function D2m(M, p) { const t = (p - M.pm) / M.ph; let s = 0; for (let j = M.d; j >= 2; j--) s = s * t + j * (j - 1) * M.a[j]; return s / (M.ph * M.ph); }
+const Rm = (M, p) => p * Dm(M, p);
+const R1m = (M, p) => Dm(M, p) + p * D1m(M, p);
+const R2m = (M, p) => 2 * D1m(M, p) + p * D2m(M, p);
+// raw coefficients of R'(p) = r0 + r1 p + r2 p² (R'' = r1 + 2 r2 p is affine for d ≤ 2)
+function rprime(M) {
+  const u = 1 / M.ph, v = -M.pm / M.ph, c = [0, 0, 0];   // t = u p + v
+  // D = Σ α_j (u p + v)^j → raw c_0 + c_1 p + c_2 p²
+  const a = M.a.concat([0, 0, 0]);
+  c[0] = a[0] + a[1] * v + a[2] * v * v; c[1] = a[1] * u + 2 * a[2] * u * v; c[2] = a[2] * u * u;
+  return [c[0], 2 * c[1], 3 * c[2]];
+}
+// reference maximizer of the fitted revenue on [a, b]: all stationary points (roots of the quadratic R') and both endpoints
+function refOpt(M, a, b) {
+  const [r0, r1, r2] = rprime(M), cand = [a, b], roots = [];
+  if (Math.abs(r2) < 1e-300) { if (r1 !== 0) roots.push(-r0 / r1); }
+  else { const disc = r1 * r1 - 4 * r2 * r0; if (disc >= 0) { const qq = -0.5 * (r1 + Math.sign(r1 || 1) * Math.sqrt(disc)); roots.push(qq / r2); if (qq !== 0) roots.push(r0 / qq); } }
+  for (let x of roots) { if (!(x > a && x < b)) continue;
+    for (let k = 0; k < 3; k++) { const h = R2m(M, x); if (h === 0) break; const nx = x - R1m(M, x) / h; if (!(nx > a && nx < b)) break; x = nx; }   // polish
+    if (R2m(M, x) < 0) cand.push(x); }
+  let best = cand[0]; for (const x of cand) if (Rm(M, x) > Rm(M, best)) best = x;
+  return { p: best, interior: best > a && best < b, roots };
+}
+// concave part {p : R''(p) < 0} ∩ [a, b] (an interval, since R'' is affine)
+function concave(M, a, b) {
+  const [, r1, r2] = rprime(M), s = r1, t = 2 * r2;   // R'' = s + t p
+  if (t === 0) return s < 0 ? [a, b] : null;
+  const z = -s / t;
+  const iv = t > 0 ? [a, Math.min(b, z)] : [Math.max(a, z), b];
+  return iv[1] > iv[0] ? iv : null;
+}
+
+// ---------------------------------------------------------------- 1-D optimizers (one "step" = one iteration; calls count R, R′ or R″ evaluations)
+const TAU = (Math.sqrt(5) - 1) / 2;
+function golden(M, a, b, tol) {
+  const run = { kind: "golden", calls: 0, hist: [], status: "run", lo: a, hi: b };
+  const f = x => { run.calls++; return Rm(M, x); };
+  run.x1 = b - TAU * (b - a); run.x2 = a + TAU * (b - a); run.f1 = f(run.x1); run.f2 = f(run.x2);
+  run.p = (a + b) / 2; run.hist.push([run.calls, run.p, run.lo, run.hi]);
+  run.step = () => {
+    if (run.status !== "run") return;
+    const w0 = run.hi - run.lo;
+    if (w0 <= tol) { run.status = "ok"; run.note = "bracket < tol"; return; }
+    if (run.f1 >= run.f2) { run.hi = run.x2; run.x2 = run.x1; run.f2 = run.f1; run.x1 = run.hi - TAU * (run.hi - run.lo); run.f1 = f(run.x1); }
+    else { run.lo = run.x1; run.x1 = run.x2; run.f1 = run.f2; run.x2 = run.lo + TAU * (run.hi - run.lo); run.f2 = f(run.x2); }
+    run.p = (run.lo + run.hi) / 2; run.hist.push([run.calls, run.p, run.lo, run.hi]);
+    if (run.hi - run.lo >= w0 || run.calls >= 200) { run.status = "max"; run.note = run.calls >= 200 ? "200 calls" : "bracket stuck"; }
+    else if (run.hi - run.lo <= tol) { run.status = "ok"; run.note = "bracket < tol"; }
+  };
+  return run;
+}
+function newton(M, a, b, p0, tol) {
+  const run = { kind: "newton", calls: 0, hist: [[0, p0]], status: "run", p: p0, k: 0 };
+  run.step = () => {
+    if (run.status !== "run") return;
+    const g = R1m(M, run.p), h = R2m(M, run.p); run.calls += 2; run.k++;
+    if (h === 0 || !isFinite(h)) { run.status = "bad"; run.note = "R″ = 0"; return; }
+    const s = -g / h; run.p += s; run.hist.push([run.calls, run.p]);
+    if (!isFinite(run.p)) { run.status = "bad"; run.note = "diverged"; return; }
+    if (Math.abs(s) <= tol) { const hh = R2m(M, run.p), inside = run.p >= a && run.p <= b;
+      run.status = hh < 0 && inside ? "ok" : "bad"; run.note = !inside ? "outside [a, b]" : hh < 0 ? "maximum" : "minimum!"; return; }
+    if (run.k >= 50) { run.status = "max"; run.note = "50 iterations"; }
+  };
+  return run;
+}
+function grid(M, a, b, N) {
+  const run = { kind: "grid", calls: 0, hist: [], status: "run", p: (a + b) / 2 };
+  run.step = () => {
+    if (run.status !== "run") return;
+    let best = a, fb = -Infinity;
+    for (let i = 0; i < N; i++) { const x = a + (b - a) * i / (N - 1), fx = Rm(M, x); if (fx > fb) { fb = fx; best = x; } }
+    run.calls = N; run.p = best; run.hist.push([N, best]); run.status = "ok"; run.note = `step ${fmtP((b - a) / (N - 1))}`;
+  };
+  return run;
+}
+// the bounded optimizer of the project: Newton from the midpoint; if rejected, golden section on the concave part; always compare endpoints
+function safeguarded(M, a, b, tol) {
+  const run = { kind: "safe", calls: 0, hist: [], status: "run", p: (a + b) / 2 };
+  run.step = () => {
+    if (run.status !== "run") return;
+    const nw = newton(M, a, b, (a + b) / 2, tol); while (nw.status === "run") nw.step(); run.calls += nw.calls;
+    let cand = null, path;
+    if (nw.status === "ok") { cand = nw.p; path = "Newton"; }
+    else { const iv = concave(M, a, b);
+      if (iv) { const gs = golden(M, iv[0], iv[1], tol); while (gs.status === "run") gs.step(); run.calls += gs.calls; cand = gs.p; path = `Newton rejected, golden on [${fmtP(iv[0])}, ${fmtP(iv[1])}]`; }
+      else path = "no concave part"; }
+    let best = a, fb = Rm(M, a); run.calls += 2; if (Rm(M, b) > fb) { best = b; fb = Rm(M, b); }
+    if (cand !== null) { run.calls++; if (Rm(M, cand) >= fb) best = cand; }
+    run.p = best; run.hist.push([run.calls, best]); run.status = "ok";
+    run.note = best === a || best === b ? `${path} → endpoint` : path;
+  };
+  return run;
+}
+function fmtP(x) { return "$" + (+x).toFixed(2); }
+
+// ---------------------------------------------------------------- data and Monte Carlo
+function prices(m, lo, hi) { const P = []; for (let i = 0; i < m; i++) P.push(m === 1 ? (lo + hi) / 2 : lo + (hi - lo) * i / (m - 1)); return P; }
+function sample(T, P, sigma, R) { return P.map(p => T.D(p) + sigma * gauss(R)); }
+// first-order sensitivity of the fitted price to the data: p̂ moves by gᵀ δα, δα = A⁺ δq, so K = ‖A⁺ᵀ g‖ = ‖R⁻ᵀ g‖
+function sensitivity(M, p) {
+  const t = (p - M.pm) / M.ph, g = [], h = R2m(M, p);
+  for (let j = 0; j <= M.d; j++) g.push(-((t ** j) + (j ? p * j * t ** (j - 1) / M.ph : 0)) / h);
+  const z = forwardsubT(M.R, g); return Math.hypot(...z);
+}
+function monteCarlo(T, sc, d, solver, trials, seed) {
+  const P = prices(sc.m, sc.lo, sc.hi), R = rng(seed), pstar = trueOpt(T, sc.a, sc.b), Rstar = revTrue(T, pstar);
+  const M0 = fit(P, P.map(p => T.D(p)), d, solver, sc.lo, sc.hi), p0 = refOpt(M0, sc.a, sc.b);
+  const K = p0.interior ? sensitivity(M0, p0.p) : NaN, beta = p0.p - pstar;
+  const ps = [], losses = []; let ends = 0;
+  for (let k = 0; k < trials; k++) {
+    const M = fit(P, sample(T, P, sc.sigma, R), d, solver, sc.lo, sc.hi), o = refOpt(M, sc.a, sc.b);
+    ps.push(o.p); if (!o.interior) ends++; losses.push((Rstar - revTrue(T, o.p)) / Rstar);
+  }
+  const mean = ps.reduce((s, x) => s + x, 0) / trials, sd = Math.sqrt(ps.reduce((s, x) => s + (x - mean) ** 2, 0) / (trials - 1));
+  const rmse = Math.sqrt(ps.reduce((s, x) => s + (x - pstar) ** 2, 0) / trials);
+  return { ps, pstar, beta, K, predSd: sc.sigma * K, sd, rmse, predRmse: Math.hypot(beta, sc.sigma * K), ends: ends / trials,
+           loss: losses.reduce((s, x) => s + x, 0) / trials };
+}
+// ======== END CORE ========
+
+// ======== UI ========
+const SCEN = {
+  "case": { label: "Case study: fit demand, then find the best price", truth: "exp", sigma: 10, m: 30, lo: 6, hi: 24, a: 6, b: 24, models: [1, 2], opt: 2,
+    methods: ["golden", "newton", "safe"], p0: 15, tol: 5e-3, view: "mc", seed: 301,
+    note: "The true demand is exponential, so neither polynomial is exact: the linear fit is biased, the quadratic one is close." },
+  "optimizers": { label: "Golden section vs Newton: speed and the rounding floor", truth: "quad", sigma: 0, m: 30, lo: 6, hi: 24, a: 6, b: 24, models: [2], opt: 2,
+    methods: ["golden", "newton", "grid"], p0: 15, tol: 5e-3, view: "conv", seed: 301,
+    note: "Noise-free sales from a quadratic demand, so the quadratic fit is exact and its best price is the true one. Compare how many evaluations each method needs, then lower the tolerance." },
+  "newton-min": { label: "Newton converges to a minimum", truth: "quad", sigma: 0, m: 30, lo: 6, hi: 24, a: 10, b: 40, models: [2], opt: 2,
+    methods: ["newton", "golden", "safe"], p0: 25, tol: 5e-3, view: "conv", seed: 301,
+    note: "This revenue has a local maximum at $14.29, an inflection point at $23.81 and a local minimum at $33.33. Newton solves R′(p) = 0 and does not know which kind of stationary point it is looking for." },
+  "two-peaks": { label: "Two peaks: the best price is at an endpoint", truth: "quad", sigma: 0, m: 30, lo: 6, hi: 24, a: 6, b: 45, models: [2], opt: 2,
+    methods: ["golden", "safe"], p0: 25, tol: 5e-3, view: "conv", seed: 301,
+    note: "The quadratic demand turns upward above $35.71, so the revenue rises again and is not unimodal on [a, b]. Golden section assumes one peak." },
+  "noise": { label: "Noisy data: linear vs quadratic (Monte Carlo)", truth: "exp", sigma: 20, m: 30, lo: 6, hi: 24, a: 6, b: 24, models: [1, 2], opt: 2,
+    methods: ["safe"], p0: 15, tol: 5e-3, view: "mc", seed: 301,
+    note: "Each Monte Carlo trial fits its own noisy data set. The linear model is biased but steady; the quadratic model is nearly unbiased but twice as sensitive to the noise, and its fitted revenue can peak at an endpoint." },
+  "design": { label: "Where to test prices: both sides of the optimum", truth: "exp", sigma: 10, m: 30, lo: 16, hi: 24, a: 6, b: 24, models: [1, 2], opt: 2,
+    methods: ["safe"], p0: 15, tol: 5e-3, view: "mc", seed: 301,
+    note: "All test prices are above the true best price, so finding the best price needs extrapolation." },
+};
+const MODELS = [{ d: 1, name: "Linear fit", color: "--m-lin" }, { d: 2, name: "Quadratic fit", color: "--m-quad" }];
+const METHODS = [
+  { id: "golden", name: "Golden section", color: "--m-golden" },
+  { id: "newton", name: "Newton on R′ = 0", color: "--m-newton" },
+  { id: "grid", name: "Grid search", color: "--m-grid" },
+  { id: "safe", name: "Safeguarded", color: "--m-safe" },
+];
+const $ = id => document.getElementById(id);
+const S = { scen: "case", seed: 301, P: [], q: [], fits: {}, runs: {}, ref: null, mc: null, playing: false, timer: null };
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const fmt = v => !isFinite(v) ? "–" : (Math.abs(v) >= 1e5 || (Math.abs(v) < 1e-3 && v !== 0)) ? v.toExponential(2) : v.toPrecision(4);
+const money = v => !isFinite(v) ? "–" : "$" + v.toFixed(Math.abs(v) < 100 ? 3 : 1);
+const sup = s => String(s).replace(/e([+-]?\d+)/, (_, e) => ` × 10<sup>${+e}</sup>`);
+const truth = () => TRUTH[$("truth").value];
+const P_ = () => ({ sigma: +$("sigma").value, m: +$("m").value, lo: Math.min(+$("lo").value, +$("hi").value), hi: Math.max(+$("lo").value, +$("hi").value),
+                    a: Math.min(+$("a").value, +$("b").value), b: Math.max(+$("a").value, +$("b").value) });
+const tol = () => 10 ** +$("tol").value;
+const shownModels = () => MODELS.filter(m => $("mod_" + m.d).checked);
+const optModel = () => S.fits[+$("optmodel").value];
+
+function fitCanvas(c) { const r = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } return dpr; }
+function star(ctx, p, r, col, edge) { ctx.beginPath();
+  for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.45 : r; ctx.lineTo(p[0] + rr * Math.cos(a), p[1] + rr * Math.sin(a)); }
+  ctx.closePath(); if (edge) { ctx.strokeStyle = edge; ctx.lineWidth = r / 4; ctx.stroke(); } ctx.fillStyle = col; ctx.fill(); }
+function diamond(ctx, p, r, col, edge) { ctx.beginPath(); ctx.moveTo(p[0], p[1] - r); ctx.lineTo(p[0] + r, p[1]); ctx.lineTo(p[0], p[1] + r); ctx.lineTo(p[0] - r, p[1]); ctx.closePath();
+  ctx.fillStyle = col; ctx.fill(); if (edge) { ctx.strokeStyle = edge; ctx.lineWidth = 1.5; ctx.stroke(); } }
+const nice = span => { const e = 10 ** Math.floor(Math.log10(span / 4)); return [1, 2, 2.5, 5, 10].map(f => f * e).find(s => span / s <= 7); };
+
+// ---------------------------------------------------------------- data, fits and runs
+function loadScenario(key, seed) {
+  S.scen = key; const sc = SCEN[key]; S.seed = seed ?? sc.seed;
+  $("truth").value = sc.truth;
+  for (const id of ["sigma", "m", "lo", "hi", "a", "b", "p0"]) $(id).value = sc[id];
+  $("tol").value = Math.log10(sc.tol);
+  for (const m of MODELS) $("mod_" + m.d).checked = sc.models.includes(m.d);
+  $("optmodel").value = sc.opt; $("solver").value = "qr";
+  for (const m of METHODS) $("m_" + m.id).checked = sc.methods.includes(m.id);
+  $("view").value = sc.view; S.mc = null;
+  syncLabels(); dataChanged();
+  if (sc.view === "mc") runMC();
+}
+function dataChanged() {
+  const pr = P_(); S.P = prices(pr.m, pr.lo, pr.hi); S.q = sample(truth(), S.P, pr.sigma, rng(S.seed));
+  S.mc = null; refit();
+}
+function refit() {
+  const pr = P_(), solver = $("solver").value;
+  S.fits = {}; for (const m of MODELS) S.fits[m.d] = fit(S.P, S.q, m.d, solver, pr.lo, pr.hi);
+  S.pstar = trueOpt(truth(), pr.a, pr.b);
+  reset();
+}
+function newRun(m) {
+  const M = optModel(), pr = P_(), run = m.id === "golden" ? golden(M, pr.a, pr.b, tol()) : m.id === "newton" ? newton(M, pr.a, pr.b, +$("p0").value, tol())
+    : m.id === "grid" ? grid(M, pr.a, pr.b, +$("gridn").value) : safeguarded(M, pr.a, pr.b, tol());
+  run.id = m.id; run.name = m.name; run.color = m.color; return run;
+}
+function reset() {
+  const pr = P_(); S.ref = refOpt(optModel(), pr.a, pr.b);
+  S.runs = {}; S.ghost = {};
+  for (const m of METHODS) if ($("m_" + m.id).checked) {
+    S.runs[m.id] = newRun(m);
+    const g = newRun(m); let k = 0; while (g.status === "run" && k++ < 500) g.step(); S.ghost[m.id] = g;   // finished copy, drawn faded
+  }
+  drawAll();
+}
+function stepAll() { Object.values(S.runs).forEach(r => r.step()); drawAll(); if (Object.values(S.runs).every(r => r.status !== "run")) pause(); }
+function finishAll() { pause(); for (const r of Object.values(S.runs)) { let k = 0; while (r.status === "run" && k++ < 500) r.step(); } drawAll(); }
+function play() { if (S.playing) return; if (Object.values(S.runs).every(r => r.status !== "run")) reset(); S.playing = true; $("playbtn").textContent = "Pause"; tick(); }
+function pause() { S.playing = false; $("playbtn").textContent = "Play"; clearTimeout(S.timer); }
+function tick() { if (!S.playing) return; stepAll(); S.timer = setTimeout(tick, 1000 / +$("speed").value); }
+function runMC() {
+  const pr = P_(), n = +$("trials").value, out = {};
+  for (const m of shownModels()) out[m.d] = monteCarlo(truth(), pr, m.d, $("solver").value, n, S.seed + 1);
+  S.mc = { res: out, n, sigma: pr.sigma }; $("view").value = "mc"; drawAll();
+}
+
+// ---------------------------------------------------------------- drawing helpers
+function axes(ctx, W, H, dpr, X, Y, xr, yr, pad, ylab) {
+  ctx.strokeStyle = css("--grid"); ctx.lineWidth = 1 * dpr; ctx.font = `${10 * dpr}px ${css("--mono")}`; ctx.fillStyle = css("--muted");
+  const sx = nice(xr[1] - xr[0]), sy = nice(yr[1] - yr[0]);
+  for (let v = Math.ceil(xr[0] / sx) * sx; v <= xr[1]; v += sx) { ctx.beginPath(); ctx.moveTo(X(v), pad.t); ctx.lineTo(X(v), H - pad.b); ctx.stroke(); ctx.textAlign = "center"; ctx.fillText("$" + +v.toPrecision(6), X(v), H - pad.b + 13 * dpr); }
+  for (const e of xr) {   // label the ends of the range when no tick is close
+    let near = false; for (let v = Math.ceil(xr[0] / sx) * sx; v <= xr[1]; v += sx) if (Math.abs(v - e) < 0.1 * (xr[1] - xr[0])) near = true;
+    if (near) continue;
+    ctx.textAlign = e === xr[0] ? "left" : "right"; ctx.fillText("$" + +e.toPrecision(5), X(e), H - pad.b + 13 * dpr); }
+  ctx.textAlign = "right";
+  for (let v = Math.ceil(yr[0] / sy) * sy; v <= yr[1]; v += sy) { ctx.beginPath(); ctx.moveTo(pad.l, Y(v)); ctx.lineTo(W - pad.r, Y(v)); ctx.stroke(); ctx.fillText(String(+v.toPrecision(6)), pad.l - 4 * dpr, Y(v) + 3 * dpr); }
+  ctx.textAlign = "left"; if (ylab) ctx.fillText(ylab, pad.l + 4 * dpr, pad.t + 10 * dpr);
+}
+function curve(ctx, f, X, Y, xr, col, lw, dash, dpr, clipY) {
+  ctx.strokeStyle = col; ctx.lineWidth = lw * dpr; ctx.setLineDash(dash ? [6 * dpr, 4 * dpr] : []); ctx.beginPath();
+  let pen = false;
+  for (let i = 0; i <= 400; i++) { const x = xr[0] + (xr[1] - xr[0]) * i / 400, y = f(x); if (!isFinite(y)) { pen = false; continue; }
+    const yy = Math.max(clipY[0], Math.min(clipY[1], Y(y))); pen ? ctx.lineTo(X(x), yy) : ctx.moveTo(X(x), yy); pen = true; }
+  ctx.stroke(); ctx.setLineDash([]);
+}
+function view() {   // common price axis of the two left figures
+  const pr = P_(), lo = Math.min(pr.a, pr.lo), hi = Math.max(pr.b, pr.hi), pad = 0.04 * (hi - lo || 1);
+  return [Math.max(0, lo - pad), hi + pad];
+}
+function frame(c) {
+  const dpr = fitCanvas(c), W = c.width, H = c.height, pad = { l: 46 * dpr, r: 10 * dpr, t: 8 * dpr, b: 22 * dpr };
+  return { dpr, W, H, pad, ctx: c.getContext("2d") };
+}
+
+// ---------------------------------------------------------------- figure 1: sales data and demand fits
+function drawData() {
+  const { dpr, W, H, pad, ctx } = frame($("data")), pr = P_(), T = truth();
+  const xr = pr.hi > pr.lo ? [pr.lo, pr.hi] : [pr.lo - 1, pr.hi + 1];   // the tested prices
+  ctx.clearRect(0, 0, W, H);
+  const ys = [...S.q];
+  for (let i = 0; i <= 60; i++) { const p = xr[0] + (xr[1] - xr[0]) * i / 60; ys.push(T.D(p)); for (const m of shownModels()) ys.push(Dm(S.fits[m.d], p)); }
+  const ymin = Math.min(...ys), ymax = Math.max(...ys), my = 0.06 * (ymax - ymin || 1);
+  const yr = [ymin - my, ymax + my], X = x => pad.l + (x - xr[0]) / (xr[1] - xr[0]) * (W - pad.l - pad.r), Y = y => pad.t + (yr[1] - y) / (yr[1] - yr[0]) * (H - pad.t - pad.b);
+  axes(ctx, W, H, dpr, X, Y, xr, yr, pad, "units/week");
+  const clip = [pad.t, H - pad.b];
+  curve(ctx, p => T.D(p), X, Y, xr, css("--truth"), 1.6, true, dpr, clip);
+  for (const m of shownModels()) curve(ctx, p => Dm(S.fits[m.d], p), X, Y, xr, css(m.color), 2.4, false, dpr, clip);
+  ctx.fillStyle = css("--data"); for (let i = 0; i < S.P.length; i++) { ctx.beginPath(); ctx.arc(X(S.P[i]), Y(S.q[i]), 3 * dpr, 0, 7); ctx.fill(); }
+  S.map1 = { X, xr, pad, W, dpr };
+}
+// ---------------------------------------------------------------- figure 2: revenue and the optimizers
+function drawRev() {
+  const { dpr, W, H, pad, ctx } = frame($("rev")), pr = P_(), T = truth(), M = optModel();
+  const xr = pr.b > pr.a ? [pr.a, pr.b] : [pr.a - 1, pr.b + 1];   // the allowed prices
+  ctx.clearRect(0, 0, W, H);
+  const fs = [p => revTrue(T, p), ...shownModels().map(m => p => Rm(S.fits[m.d], p))];
+  let yhi = -Infinity, ylo = Infinity;
+  for (const f of fs) for (let i = 0; i <= 200; i++) { const v = f(xr[0] + (xr[1] - xr[0]) * i / 200); if (isFinite(v)) { yhi = Math.max(yhi, v); ylo = Math.min(ylo, v); } }
+  const my = 0.06 * (yhi - ylo || 1);
+  const yr = [ylo - my, yhi + my], X = x => pad.l + (x - xr[0]) / (xr[1] - xr[0]) * (W - pad.l - pad.r), Y = y => pad.t + (yr[1] - y) / (yr[1] - yr[0]) * (H - pad.t - pad.b);
+  // concave part of the optimized fit (R″ < 0), as a band along the axis; outside [a, b] greyed out
+  const iv = concave(M, xr[0], xr[1]);
+  axes(ctx, W, H, dpr, X, Y, xr, yr, pad, "$/week");
+  // golden-section bracket
+  const g = S.runs.golden;
+  if (g) { ctx.fillStyle = css("--band"); ctx.globalAlpha = 0.75; ctx.fillRect(X(g.lo), pad.t, Math.max(1 * dpr, X(g.hi) - X(g.lo)), H - pad.t - pad.b - 8 * dpr); ctx.globalAlpha = 1;
+    ctx.fillStyle = css("--m-golden"); for (const x of [g.x1, g.x2]) { ctx.beginPath(); ctx.arc(X(x), Y(Rm(M, x)), 3.5 * dpr, 0, 7); ctx.fill(); } }
+  if (iv) { const x0 = X(Math.max(xr[0], iv[0])), x1 = X(Math.min(xr[1], iv[1]));
+    if (x1 > x0) { ctx.fillStyle = css("--concave"); ctx.fillRect(x0, H - pad.b - 8 * dpr, x1 - x0, 8 * dpr);
+      ctx.fillStyle = css("--muted"); ctx.font = `${10 * dpr}px ${css("--mono")}`; ctx.textAlign = x1 - x0 > 110 * dpr ? "center" : "left";
+      ctx.fillText("concave: R″ < 0", ctx.textAlign === "center" ? (x0 + x1) / 2 : x0 + 2 * dpr, H - pad.b - 11 * dpr); ctx.textAlign = "left"; } }
+  const clip = [pad.t, H - pad.b];
+  curve(ctx, p => revTrue(T, p), X, Y, xr, css("--truth"), 1.6, true, dpr, clip);
+  for (const m of shownModels()) curve(ctx, p => Rm(S.fits[m.d], p), X, Y, xr, css(m.color), +$("optmodel").value === m.d ? 2.6 : 1.6, false, dpr, clip);
+  // Newton iterates (clamped to the frame, with the iteration number)
+  const nw = S.runs.newton;
+  if (nw) { ctx.strokeStyle = css("--m-newton"); ctx.fillStyle = css("--m-newton"); ctx.lineWidth = 1.2 * dpr; ctx.font = `600 ${10 * dpr}px ${css("--mono")}`;
+    nw.hist.forEach(([, p], k) => { const x = Math.max(xr[0], Math.min(xr[1], p)), y = Math.max(clip[0] + 6 * dpr, Math.min(clip[1] - 10 * dpr, Y(Rm(M, p))));
+      ctx.beginPath(); ctx.arc(X(x), y, (k === nw.hist.length - 1 ? 5 : 3.5) * dpr, 0, 7); ctx.fill();
+      if (k < 8) ctx.fillText(p === x ? String(k) : `${k}→`, X(x) + 5 * dpr, y - 5 * dpr); }); }
+  for (const id of ["grid", "safe"]) { const r = S.runs[id]; if (r && r.status !== "run") { ctx.strokeStyle = css(r.color); ctx.lineWidth = 2 * dpr; ctx.beginPath(); ctx.moveTo(X(r.p), pad.t); ctx.lineTo(X(r.p), H - pad.b - 8 * dpr); ctx.stroke(); } }
+  for (const m of shownModels()) { const o = refOpt(S.fits[m.d], pr.a, pr.b); diamond(ctx, [X(o.p), Y(Rm(S.fits[m.d], o.p))], 6 * dpr, css(m.color), css("--surface")); }
+  star(ctx, [X(S.pstar), Y(revTrue(T, S.pstar))], 9 * dpr, css("--truth"), css("--surface"));
+  S.map2 = { X, xr, pad, W, dpr };
+  $("revlegend").innerHTML = `<span class="dash" style="--c: var(--truth)">true R(p)</span>` + shownModels().map(m => `<span style="--c: var(${m.color})">${m.name}</span>`).join("")
+    + Object.values(S.runs).map(r => `<span style="--c: var(${r.color})">${r.name}</span>`).join("");
+}
+// ---------------------------------------------------------------- figure 3: convergence chart or Monte Carlo histogram
+function drawChart() {
+  const c = $("chart"), dpr = fitCanvas(c), ctx = c.getContext("2d"), W = c.width, H = c.height; ctx.clearRect(0, 0, W, H);
+  const padL = 46 * dpr, padB = 26 * dpr, padT = 8 * dpr, padR = 10 * dpr;
+  ctx.font = `${11 * dpr}px ${css("--mono")}`; ctx.lineWidth = 1 * dpr;
+  if ($("view").value === "conv") {
+    const runs = Object.values(S.runs), ref = S.ref.p, ylo = -16, yhi = 2, xmax = Math.max(1, ...Object.values(S.ghost).map(r => Math.log10(Math.max(1, ...r.hist.map(h => h[0])))));
+    const xm = Math.max(2, Math.ceil(xmax)), padT = 24 * dpr;
+    const X = k => padL + Math.log10(Math.max(1, k)) / xm * (W - padL - padR), Y = v => padT + (yhi - v) / (yhi - ylo) * (H - padT - padB);
+    ctx.fillStyle = css("--muted"); ctx.strokeStyle = css("--grid");
+    for (let v = -16; v <= 2; v += 2) { ctx.beginPath(); ctx.moveTo(padL, Y(v)); ctx.lineTo(W - padR, Y(v)); ctx.stroke(); ctx.fillText(`1e${v}`, 2 * dpr, Y(v) + 4 * dpr); }
+    ctx.textAlign = "center"; for (let e = 0; e <= xm; e++) { ctx.beginPath(); ctx.moveTo(X(10 ** e), padT); ctx.lineTo(X(10 ** e), H - padB); ctx.stroke(); ctx.textAlign = e === xm ? "right" : e === 0 ? "left" : "center"; ctx.fillText(String(10 ** e), X(10 ** e), H - 8 * dpr); }
+    ctx.textAlign = "left"; ctx.fillText("evaluations of R, R′ or R″", padL + 4 * dpr, H - padB - 4 * dpr);
+    // rounding scale of comparisons of R near an interior maximum: δ = √(2ε|R*| / |R″(p*)|)
+    const M = optModel();
+    if (S.ref.interior) { const d = Math.sqrt(2 * EPS * Math.abs(Rm(M, ref)) / Math.abs(R2m(M, ref)));
+      ctx.strokeStyle = css("--muted"); ctx.setLineDash([2 * dpr, 3 * dpr]); ctx.beginPath(); ctx.moveTo(padL, Y(Math.log10(d))); ctx.lineTo(W - padR, Y(Math.log10(d))); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = css("--muted"); ctx.fillText("δ = √(2ε|R*|/|R″|)", W - padR - 140 * dpr, Y(Math.log10(d)) - 4 * dpr); }
+    const trace = (r, alpha, lw, rad) => {
+      ctx.globalAlpha = alpha; ctx.strokeStyle = css(r.color); ctx.fillStyle = css(r.color); ctx.lineWidth = lw * dpr; ctx.beginPath();
+      const pts = r.hist.map(([k, p]) => [X(Math.max(1, k)), Y(Math.max(ylo, Math.min(yhi, Math.log10(Math.max(Math.abs(p - ref), 1e-17)))))]);
+      pts.forEach((q, i) => i ? ctx.lineTo(...q) : ctx.moveTo(...q)); ctx.stroke();
+      pts.forEach(q => { ctx.beginPath(); ctx.arc(q[0], q[1], rad * dpr, 0, 7); ctx.fill(); }); ctx.globalAlpha = 1;
+    };
+    // the whole run, faded, so the chart is informative before Play; the live run is drawn on top
+    for (const id of Object.keys(runs.length ? S.runs : {})) if (S.ghost[id]) trace(S.ghost[id], 0.28, 1.6, 1.8);
+    const fresh = runs.length && runs.every(r => r.hist.length <= 1);
+    { // vertical axis: |p − p̂|, with the hat drawn centered over p
+      ctx.fillStyle = css("--muted"); const x0 = padL, y0 = padT - 6 * dpr, s1 = "error |p − ", s2 = "p";
+      ctx.fillText(s1, x0, y0); const w1 = ctx.measureText(s1).width, w2 = ctx.measureText(s2).width; ctx.fillText(s2, x0 + w1, y0);
+      ctx.textAlign = "center"; ctx.fillText("^", x0 + w1 + w2 / 2, y0 - 5 * dpr); ctx.textAlign = "left";
+      const t3 = "|  (exact best price of the fit)"; ctx.fillText(t3, x0 + w1 + w2, y0); }
+    for (const r of runs) {
+      ctx.strokeStyle = css(r.color); ctx.fillStyle = css(r.color); ctx.lineWidth = 2.2 * dpr; ctx.beginPath();
+      const pts = r.hist.map(([k, p]) => [X(Math.max(1, k)), Y(Math.max(ylo, Math.min(yhi, Math.log10(Math.max(Math.abs(p - ref), 1e-17)))))]);
+      pts.forEach((q, i) => i ? ctx.lineTo(...q) : ctx.moveTo(...q)); ctx.stroke();
+      pts.forEach(q => { ctx.beginPath(); ctx.arc(q[0], q[1], 2.6 * dpr, 0, 7); ctx.fill(); });
+    }
+    $("chartlegend").innerHTML = runs.map(r => `<span style="--c: var(${r.color})">${r.name}</span>`).join("") + (fresh ? `<span style="--c: transparent">faded: the full run · Play or Step animates it</span>` : "");
+  } else {
+    if (!S.mc) { ctx.fillStyle = css("--muted"); ctx.fillText("Press “Run Monte Carlo”.", padL, H / 2); $("chartlegend").innerHTML = ""; return; }
+    const pr = P_(), xr = [pr.a, pr.b], nb = 60, Xs = x => padL + (x - xr[0]) / (xr[1] - xr[0]) * (W - padL - padR);
+    const hs = Object.entries(S.mc.res).map(([d, r]) => { const h = new Array(nb).fill(0); r.ps.forEach(p => h[Math.min(nb - 1, Math.floor((p - xr[0]) / (xr[1] - xr[0]) * nb))]++); return [d, h]; });
+    const ymax = Math.max(1, ...hs.flatMap(([, h]) => h)) * 1.1, Y = v => padT + (1 - v / ymax) * (H - padT - padB);
+    ctx.strokeStyle = css("--grid"); ctx.fillStyle = css("--muted");
+    const sx = nice(xr[1] - xr[0]); ctx.textAlign = "center";
+    for (let v = Math.ceil(xr[0] / sx) * sx; v <= xr[1]; v += sx) { ctx.beginPath(); ctx.moveTo(Xs(v), padT); ctx.lineTo(Xs(v), H - padB); ctx.stroke(); ctx.fillText("$" + +v.toPrecision(5), Xs(v), H - 8 * dpr); }
+    ctx.textAlign = "left";
+    for (const [d, h] of hs) { const col = css(MODELS.find(m => m.d === +d).color); ctx.fillStyle = col; ctx.strokeStyle = col; ctx.globalAlpha = 0.28;
+      h.forEach((v, i) => ctx.fillRect(Xs(xr[0] + (xr[1] - xr[0]) * i / nb), Y(v), (W - padL - padR) / nb, H - padB - Y(v)));
+      ctx.globalAlpha = 1; ctx.lineWidth = 1.5 * dpr; ctx.beginPath();
+      h.forEach((v, i) => { const x0 = Xs(xr[0] + (xr[1] - xr[0]) * i / nb), x1 = Xs(xr[0] + (xr[1] - xr[0]) * (i + 1) / nb); i ? ctx.lineTo(x0, Y(v)) : ctx.moveTo(x0, Y(v)); ctx.lineTo(x1, Y(v)); }); ctx.stroke(); }
+    const ps = Object.values(S.mc.res)[0].pstar; ctx.strokeStyle = css("--truth"); ctx.lineWidth = 2 * dpr; ctx.setLineDash([5 * dpr, 4 * dpr]);
+    ctx.beginPath(); ctx.moveTo(Xs(ps), padT); ctx.lineTo(Xs(ps), H - padB); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = css("--muted"); ctx.fillText(`fitted best price, ${S.mc.n} data sets, σ = ${S.mc.sigma}`, padL + 4 * dpr, padT + 12 * dpr);
+    $("chartlegend").innerHTML = hs.map(([d]) => { const m = MODELS.find(m => m.d === +d); return `<span style="--c: var(${m.color})">${m.name}</span>`; }).join("") + `<span class="dash" style="--c: var(--truth)">true best price p*</span>`;
+  }
+}
+// ---------------------------------------------------------------- readout
+function drawTable() {
+  const pr = P_(), M = optModel();
+  if ($("view").value === "conv") {
+    $("readhead").innerHTML = "<tr><th>method</th><th>status</th><th>calls</th><th>price p</th><th>|p − <span class='hat'>p</span>|</th></tr>";
+    $("readout").innerHTML = Object.values(S.runs).map(r => `<tr><td><span class="name" style="--chip: var(${r.color})"><span class="sw"></span>${r.name}</span></td>
+      <td><span class="pill ${r.status}">${r.status === "run" ? "running" : r.note}</span></td><td class="num">${r.calls}</td><td class="num">${money(r.p)}</td>
+      <td class="num">${fmt(Math.abs(r.p - S.ref.p))}</td></tr>`).join("") || `<tr><td colspan="5">Select at least one method.</td></tr>`;
+    const d = S.ref.interior ? Math.sqrt(2 * EPS * Math.abs(Rm(M, S.ref.p)) / Math.abs(R2m(M, S.ref.p))) : NaN;
+    $("readnote").innerHTML = `Exact best price of the ${+$("optmodel").value === 1 ? "linear" : "quadratic"} fit on [${money(pr.a)}, ${money(pr.b)}]: <span class='hat'>p</span> = ${money(S.ref.p)}`
+      + (S.ref.interior ? ` (interior; rounding scale δ = ${sup(fmt(d))})` : " (an endpoint)") + `, revenue ${money(Rm(M, S.ref.p))}/week. True best price p* = ${money(S.pstar)}; at <span class='hat'>p</span> the true revenue is ${(100 * (1 - revTrue(truth(), S.ref.p) / revTrue(truth(), S.pstar))).toFixed(2)}% below its maximum.`;
+  } else {
+    $("readhead").innerHTML = "<tr><th>model</th><th>bias β</th><th>std (σK)</th><th>RMSE (pred.)</th><th>at a or b</th></tr>";
+    if (!S.mc) { $("readout").innerHTML = `<tr><td colspan="5">Press “Run Monte Carlo”.</td></tr>`; $("readnote").textContent = ""; return; }
+    $("readout").innerHTML = Object.entries(S.mc.res).map(([d, r]) => { const m = MODELS.find(m => m.d === +d);
+      return `<tr><td><span class="name" style="--chip: var(${m.color})"><span class="sw"></span>${m.name}</span></td><td class="num">${(r.beta >= 0 ? "+" : "−") + "$" + Math.abs(r.beta).toFixed(2)}</td>
+      <td class="num">${r.sd.toFixed(2)} (${r.predSd.toFixed(2)})</td><td class="num">${r.rmse.toFixed(2)} (${r.predRmse.toFixed(2)})</td><td class="num">${(100 * r.ends).toFixed(1)}%</td></tr>
+      <tr><td class="sub" colspan="5">K = ${fmt(r.K)} $ per unit of sales · mean revenue loss ${(100 * r.loss).toFixed(2)}%</td></tr>`; }).join("");
+    $("readnote").innerHTML = `Bias β: best price of the noise-free fit minus p* = ${money(Object.values(S.mc.res)[0].pstar)}. First-order theory (fixed maximizer): std ≈ σK and RMSE ≈ √(β² + σ²K²), with K = ‖(A⁺)ᵀ∇<sub>α</sub><span class='hat'>p</span>‖ from the QR factor of the design. “at a or b”: share of data sets whose fitted best price is an endpoint.`;
+  }
+}
+function scenText() {
+  const sc = SCEN[S.scen], pr = P_(), T = truth();
+  const changed = ["sigma", "m", "lo", "hi", "a", "b"].some(k => Math.abs(pr[k] - sc[k]) > 1e-9) || $("truth").value !== sc.truth;
+  const d = v => "$" + +v.toFixed(2);
+  return `<b>${sc.label}.</b> ${pr.m} week${pr.m === 1 ? "" : "s"} of sales at prices from ${d(pr.lo)} to ${d(pr.hi)}, noise σ = ${pr.sigma} units/week; `
+    + `allowed prices [${d(pr.a)}, ${d(pr.b)}]. True demand ${T.label}, true best price p* = ${money(S.pstar)}. `
+    + (changed ? `<i>Settings differ from the scenario; “Restore scenario” resets them.</i>` : sc.note);
+}
+function drawFormula() {
+  const pr = P_(), T = truth(), sh = shownModels();
+  $("formula").innerHTML = `${T.label}, q<sub>i</sub> = D(p<sub>i</sub>) + noise, i = 1…${pr.m} · fits: ` + (sh.map(m => m.d === 1 ? "D ≈ c₀ + c₁p" : "D ≈ c₀ + c₁p + c₂p²").join(", ") || "none");
+  $("scennote").innerHTML = scenText();
+  $("fitlegend").innerHTML = `<span class="dash" style="--c: var(--truth)">true D(p)</span>` + sh.map(m => `<span style="--c: var(${m.color})">${m.name}</span>`).join("");
+  $("fitnote").innerHTML = MODELS.map(m => { const M = S.fits[m.d], A = design(S.P, m.d, M.pm, M.ph), s = svals2(A), Araw = design(S.P, m.d, 0, 1), sr = svals2(Araw);
+    const rms = Math.sqrt(S.q.reduce((t, q, i) => t + (q - Dm(M, S.P[i])) ** 2, 0) / S.q.length), raw = rprime(M);
+    const c = [Dm(M, 0), D1m(M, 0), D2m(M, 0) / 2];
+    return `<b>${m.name}</b>: D ≈ ${c[0].toFixed(1)} ${c[1] < 0 ? "−" : "+"} ${Math.abs(c[1]).toFixed(3)}p${m.d > 1 ? ` ${c[2] < 0 ? "−" : "+"} ${Math.abs(c[2]).toFixed(4)}p²` : ""} · RMS residual ${rms.toFixed(2)} · cond(A) = ${fmt(Math.max(...s) / Math.min(...s))}${M.solver === "qr" ? ` (raw basis: ${fmt(Math.max(...sr) / Math.min(...sr))})` : ""}`; }).join("<br>");
+}
+function drawAll() {
+  drawFormula(); drawData(); drawRev(); drawChart(); drawTable();
+  const live = Object.values(S.runs).filter(r => r.status === "run").length, pr = P_();
+  $("status").textContent = `Scenario ${Object.keys(SCEN).indexOf(S.scen) + 1} of ${Object.keys(SCEN).length} · optimizers: ${live ? live + " running" : "all stopped"}`;
+}
+function syncLabels() {
+  const pr = P_();
+  $("sigmaval").textContent = pr.sigma; $("mval").textContent = $("m").value;
+  $("loval").textContent = "$" + $("lo").value; $("hival").textContent = "$" + $("hi").value;
+  $("aval").textContent = "$" + $("a").value; $("bval").textContent = "$" + $("b").value;
+  $("tolval").textContent = tol().toExponential(1); $("p0val").textContent = "$" + (+$("p0").value).toFixed(2);
+  const N = +$("gridn").value; $("gridnval").textContent = `${N} (step $${((pr.b - pr.a) / (N - 1)).toFixed(3)})`;
+  $("trialsval").textContent = $("trials").value; $("speedval").textContent = `${$("speed").value} steps/s`;
+}
+
+// ---------------------------------------------------------------- controls
+function buildControls() {
+  for (const [k, v] of Object.entries(SCEN)) { const o = document.createElement("option"); o.value = k; o.textContent = v.label; $("scen").append(o); }
+  for (const m of MODELS) { const l = document.createElement("label"); l.className = "chip"; l.style.setProperty("--chip", `var(${m.color})`);
+    l.innerHTML = `<input type="checkbox" id="mod_${m.d}"><span class="sw"></span>${m.name}`; $("models").append(l);
+    l.querySelector("input").addEventListener("change", () => { S.mc = null; drawAll(); }); }
+  for (const m of METHODS) { const l = document.createElement("label"); l.className = "chip"; l.style.setProperty("--chip", `var(${m.color})`);
+    l.innerHTML = `<input type="checkbox" id="m_${m.id}"><span class="sw"></span>${m.name}`; $("methods").append(l);
+    l.querySelector("input").addEventListener("change", () => { pause(); reset(); }); }
+  $("scen").addEventListener("change", () => { pause(); loadScenario($("scen").value); history.replaceState(null, "", "#" + $("scen").value); });
+  for (const id of ["truth", "sigma", "m", "lo", "hi"]) $(id).addEventListener("input", () => { pause(); syncLabels(); dataChanged(); });
+  $("solver").addEventListener("change", () => { pause(); S.mc = null; refit(); });
+  $("optmodel").addEventListener("change", () => { pause(); reset(); });
+  for (const id of ["a", "b"]) $(id).addEventListener("input", () => { pause(); syncLabels(); S.mc = null; refit(); });
+  for (const id of ["tol", "p0", "gridn"]) $(id).addEventListener("input", () => { pause(); syncLabels(); reset(); });
+  for (const id of ["speed", "trials"]) $(id).addEventListener("input", syncLabels);
+  $("view").addEventListener("change", () => { if ($("view").value === "mc" && !S.mc) runMC(); else drawAll(); });
+  $("mcbtn").addEventListener("click", runMC);
+  $("playbtn").addEventListener("click", () => S.playing ? pause() : play());
+  $("stepbtn").addEventListener("click", () => { pause(); stepAll(); });
+  $("finishbtn").addEventListener("click", finishAll);
+  $("resetbtn").addEventListener("click", () => { pause(); reset(); });
+  $("resamplebtn").addEventListener("click", () => { pause(); S.seed = (S.seed * 7919 + 13) % 100003; dataChanged(); if ($("view").value === "mc") runMC(); });
+  $("restorebtn").addEventListener("click", () => { pause(); loadScenario(S.scen); });
+  const priceAt = (e, mp) => { const r = e.target.getBoundingClientRect(), x = (e.clientX - r.left) * mp.dpr * (e.target.width / (r.width * mp.dpr));
+    return mp.xr[0] + (x - mp.pad.l) / (mp.W - mp.pad.l - mp.pad.r) * (mp.xr[1] - mp.xr[0]); };
+  $("data").addEventListener("pointermove", e => { if (S.map1) { const p = priceAt(e, S.map1); $("cursor1").textContent = `p = $${p.toFixed(2)} · true D = ${truth().D(p).toFixed(1)}`; } });
+  $("rev").addEventListener("pointermove", e => { if (S.map2) { const p = priceAt(e, S.map2), M = optModel(); $("cursor2").textContent = `p = $${p.toFixed(2)} · R = ${Rm(M, p).toFixed(1)} · R″ = ${R2m(M, p).toFixed(2)}`; } });
+  $("rev").addEventListener("click", e => { if (!S.map2) return; const p = Math.max(0, Math.min(60, priceAt(e, S.map2)));
+    $("p0").value = p; if (!$("m_newton").checked) $("m_newton").checked = true; pause(); syncLabels(); reset(); });
+  document.addEventListener("keydown", e => { if (e.target.matches("input, select, button")) return;
+    if (e.code === "Space") { e.preventDefault(); S.playing ? pause() : play(); }
+    if (e.code === "ArrowRight") { pause(); stepAll(); } });
+}
+
+// ---------------------------------------------------------------- boot
+buildControls();
+const hash = location.hash.replace("#", "");
+const key = SCEN[hash] ? hash : "case";
+$("scen").value = key; loadScenario(key);
+window.addEventListener("resize", drawAll);
+try { window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawAll); } catch (e) {}
+new MutationObserver(drawAll).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+</script>
+</html>
