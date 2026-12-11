@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Applications from Students' Projects</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Spline+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: a header, a wrapping row of module tabs, then the active module: plot column (left, wide) and
+   control column (right); the description sits under the plot. One column on phones.
+   Same visual language as the Ch 6-8 course tools (Okabe-Ito palette, Spline Sans + JetBrains Mono). */
+:root {
+  --bg: #F6F8FB; --surface: #FFFFFF; --ink: #1F2433; --muted: #5B6478; --line: #D9DEE7; --grid: #E8ECF2; --focus: #0072B2;
+  --exact: #1F2433; --err: #D55E00; --hl: #FFF3D6;
+  --c1: #0072B2; --c2: #E69F00; --c3: #009E73; --c4: #CC79A7; --c5: #56B4E9; --c6: #D55E00; --c7: #7A5195;
+  --display: "Spline Sans", "Segoe UI", system-ui, sans-serif;
+  --body: "Spline Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121722; --surface: #1A2130; --ink: #E6EAF2; --muted: #9AA4B8; --line: #2D3648; --grid: #232B3B; --focus: #56B4E9;
+  --exact: #E6EAF2; --err: #FF8A4C; --hl: #3A3220;
+  --c1: #56B4E9; --c2: #F5B935; --c3: #2DC79A; --c4: #E39BC4; --c5: #9ED8F6; --c6: #FF8A4C; --c7: #B79AE0; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #121722; --surface: #1A2130; --ink: #E6EAF2; --muted: #9AA4B8; --line: #2D3648; --grid: #232B3B; --focus: #56B4E9;
+  --exact: #E6EAF2; --err: #FF8A4C; --hl: #3A3220;
+  --c1: #56B4E9; --c2: #F5B935; --c3: #2DC79A; --c4: #E39BC4; --c5: #9ED8F6; --c6: #FF8A4C; --c7: #B79AE0; color-scheme: dark }
+
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+html, body { margin: 0 }
+body { background: var(--bg); color: var(--ink); font: 15px/1.5 var(--body) }
+.wrap { max-width: 1240px; margin: 0 auto; padding-inline: 20px; padding-block: 18px 40px; display: grid; gap: 16px }
+header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 20px }
+h1 { font: 700 1.5rem/1.15 var(--display); margin: 0; letter-spacing: -0.01em; text-wrap: balance }
+h2 { font: 700 1.15rem/1.2 var(--display); margin: 0; text-wrap: balance }
+.sub { color: var(--muted); margin: 0; font-size: 0.92rem }
+a { color: var(--focus) }
+.nav { font-size: 1.08rem; font-weight: 500 }
+nav.tabs { display: flex; flex-wrap: wrap; gap: 6px }
+nav.tabs button { font: 500 0.88rem var(--body); color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; cursor: pointer }
+nav.tabs button[aria-selected="true"] { background: var(--ink); color: var(--surface); border-color: var(--ink) }
+.module { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 16px; align-items: start }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-width: 0 }
+.plots { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; min-width: 0 }
+.plotbox { min-width: 0; grid-column: 1 / -1 }
+.plotbox.half { grid-column: auto }
+.ctrl > .matrix, .btns > .ctrl { justify-self: start }
+.plotbox .cap { font-size: 0.78rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px }
+canvas { display: block; width: 100%; max-width: 100%; border-radius: 6px; touch-action: none }
+.ctrls { display: grid; gap: 12px; align-content: start }
+.ctrl { display: grid; gap: 4px }
+.ctrl > label, .ctrl .lab { font-size: 0.88rem; display: flex; justify-content: space-between; gap: 10px }
+.ctrl .val { font-family: var(--mono); font-variant-numeric: tabular-nums }
+.ctrl input[type=range] { width: 100%; accent-color: var(--focus) }
+select, input[type=number], input[type=text] { font: inherit; color: inherit; width: 100%; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg) }
+.btns { display: flex; flex-wrap: wrap; gap: 8px }
+button.b { font: 600 0.9rem var(--body); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 13px; cursor: pointer }
+button.b.primary { background: var(--ink); color: var(--surface); border-color: var(--ink) }
+.check { display: flex; align-items: center; gap: 8px; font-size: 0.9rem }
+.check input { accent-color: var(--focus); margin: 0 }
+.matrix { display: inline-grid; gap: 4px; font-family: var(--mono) }
+.matrix input { width: 5.4em; padding: 4px 5px; text-align: right; font-family: var(--mono); font-size: 0.85rem }
+.readout { font-family: var(--mono); font-size: 0.82rem; font-variant-numeric: tabular-nums; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; overflow-x: auto; white-space: pre; line-height: 1.45; max-height: 360px; overflow-y: auto }
+.readout .hl { background: var(--hl) }
+.readout table { border-collapse: collapse }
+.readout td, .readout th { padding: 1px 8px; text-align: right; white-space: nowrap }
+.readout th { color: var(--muted); font-weight: 600 }
+.desc { font-size: 0.92rem; max-width: 75ch }
+.desc p { margin: 0 0 8px }
+.desc .ref { color: var(--muted); font-size: 0.85rem }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.8rem; color: var(--muted) }
+.legend span::before { content: ""; display: inline-block; width: 16px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; background: var(--c) }
+footer { font-size: 0.8rem; color: var(--muted) }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
+@media (max-width: 880px) { .module { grid-template-columns: minmax(0, 1fr) } }
+@media (max-width: 560px) { .plotbox.half { grid-column: 1 / -1 } }
+
+/* walkthrough videos (UI.videos) */
+.videos { margin: 0 0 12px }
+.video { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 0 0 8px }
+.video summary { cursor: pointer; display: flex; justify-content: space-between; gap: 12px; font-weight: 600; color: var(--focus) }
+.video .vlen { font: 600 0.8rem var(--mono); color: var(--muted) }
+.video .howto { font-size: 0.9rem; margin: 8px 0 }
+.video video { width: 100%; border-radius: 6px; background: #000; display: block }
+.video .vlinks { font-size: 0.85rem; margin: 6px 0 0 }
+
+/* tabs that show another course page in full width (module.embed) */
+.module.full { grid-template-columns: minmax(0, 1fr) }
+/* overview tab (module.landing): picture left, description right */
+.module.landing { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) }
+.module.landing .desc { margin-top: 8px }
+@media (max-width: 880px) { .module.landing { grid-template-columns: minmax(0, 1fr) } }
+.panel.embed iframe { display: block; width: 100%; height: calc(100vh - 150px); min-height: 640px; border: 0; border-radius: 6px }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 14px }
+.card h2 a { color: var(--ink); text-decoration: none }
+.card h2 a:hover { text-decoration: underline }
+.card .num { font: 600 0.78rem var(--mono); color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase }
+.card ul { margin: 8px 0 0; padding-left: 18px; font-size: 0.9rem }
+.card li { margin: 2px 0 }
+.card p { margin: 6px 0 0; font-size: 0.9rem; color: var(--muted) }
+.card.new { border-color: var(--focus) }
+.intro { font-size: 0.95rem }
+.intro p { margin: 0 0 8px }
+h2.sec { margin-top: 6px }
+.box { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px }
+.box ul { margin: 0; padding-left: 20px }
+.box li { margin: 4px 0; font-size: 0.95rem }
+.box li span { color: var(--muted) }
+header.infohead { display: grid; grid-template-columns: minmax(0, 3.3fr) minmax(0, 1fr); gap: 16px; align-items: end }
+header.infohead .nav { margin: 0 }
+@media (max-width: 760px) { header.infohead { grid-template-columns: minmax(0, 1fr) } }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="infohead"><div><h1>Applications from Students' Projects</h1><p class="sub">CSc 302 · interactive demos built on CSc 301 final projects, one section per chapter · CCNY</p></div><p class="nav"><a href="index.html">Interactive modules</a> · <a href="csc302_info.html">CSc 302 Info</a> · <a href="unit_summaries.html">Unit summaries</a> · <a href="multivariable_calculus.html">Calc pages</a> · <a href="applications.html">Applications</a></p></header>
+<div class="intro"><p>Each demo here is built on a CSc 301 final project and is included with the student's permission. Like the <a href="applications.html">Applications</a>, it applies the methods of one chapter to a real problem, and every card lists its scenarios; a link of the form <code>page.html#scenario</code> opens that scenario directly.</p></div>
+<h2 class="sec">Heath Chapter 3 · Linear Least Squares</h2>
+<div class="cards">
+<section class="panel card"><div class="num">Heath Ch 3 · sparse least squares, truncated SVD, CG</div><h2><a href="string_art_explorer.html">String Art by Least Squares</a></h2><p>Approximate a picture with straight threads between nails: every thread is a column of a sparse matrix A, and the 0/1 choice of threads is relaxed to least squares. The pseudo-inverse, truncated SVD and CG on the normal equations, each followed by a threshold, vs a greedy method for the clipped problem; ill-conditioning when threads ≈ pixels, rank deficiency, and the model error of opaque threads. Based on a CSc 301 final project (Fall 2026).</p><ul><li><a href="string_art_explorer.html#case">Case study: least squares vs the greedy method</a></li><li><a href="string_art_explorer.html#pinv">The exact least-squares solution fails</a></li><li><a href="string_art_explorer.html#truncation">Truncated SVD and early-stopped CG agree</a></li><li><a href="string_art_explorer.html#square">Threads ≈ pixels: the worst conditioning</a></li><li><a href="string_art_explorer.html#rim">Threads that only touch the rim: rank deficiency</a></li><li><a href="string_art_explorer.html#cg-bound">CG: the convergence bound promises nothing</a></li><li><a href="string_art_explorer.html#known-lin">Known answer: least squares finds another exact solution</a></li><li><a href="string_art_explorer.html#continuous">One continuous thread vs any thread</a></li><li><a href="string_art_explorer.html#opaque">Real threads are opaque: the model error</a></li></ul></section>
+</div>
+<h2 class="sec">Heath Chapter 5 · Nonlinear Equations</h2>
+<div class="cards">
+<section class="panel card"><div class="num">Heath Ch 5 &amp; 7 · root finding, interpolation vs fitting</div><h2><a href="chess_explorer.html">Chess Ratings and Score Curves</a></h2><p>Compute a chess performance rating by solving Σ E(R, rᵢ) = S with bisection, Newton, secant and safeguarded Newton; then estimate the expected score as a function of the engine evaluation from 125,898 Lichess games, interpolation vs a logistic fit on held-out games. Based on the CSc 301 final project of Grish Kadel (Fall 2026).</p><ul><li><a href="chess_explorer.html#tournament">Tournament: bisection, Newton, secant, safeguarded Newton</a></li><li><a href="chess_explorer.html#orders">Convergence orders and the difference-quotient step h</a></li><li><a href="chess_explorer.html#perfect">Perfect score: no finite rating, yet Newton “converges”</a></li><li><a href="chess_explorer.html#bad-start">A poor start: Newton fails, the safeguard does not</a></li><li><a href="chess_explorer.html#sensitivity">Near a perfect score the rating is ill-conditioned</a></li><li><a href="chess_explorer.html#lichess">Lichess games: interpolation vs a logistic fit, and the crossover size</a></li><li><a href="chess_explorer.html#logistic-truth">Synthetic games: when the model is right, the fit wins</a></li><li><a href="chess_explorer.html#bin-width">Bin width, a polynomial through all bin means, Gauss–Newton vs LM</a></li></ul></section>
+<section class="panel card"><div class="num">Heath Ch 5 · bracketing, bisection, Newton, secant, safeguarded Newton</div><h2><a href="ray_tracing_explorer.html">Ray Tracing Implicit Surfaces</a></h2><p>Draw a sphere, a torus and a tanglecube by finding, for every pixel, the first positive root of g(t) = F(O + tD): march to a sign change, then refine with bisection, Newton, secant and safeguarded Newton. Marching dominates the cost, a large step skips thin parts, Newton and the secant method leave the bracket, without the bracket the secant method finds the wrong root, and a safe step from a bound on g. Based on a CSc 301 final project (Fall 2026).</p><ul><li><a href="ray_tracing_explorer.html#sphere">Sphere: checking against the quadratic formula</a></li><li><a href="ray_tracing_explorer.html#torus">Torus: bisection, Newton and secant</a></li><li><a href="ray_tracing_explorer.html#tanglecube">Tanglecube: Newton and secant leave the bracket</a></li><li><a href="ray_tracing_explorer.html#step">A large marching step skips thin parts</a></li><li><a href="ray_tracing_explorer.html#cost">Marching dominates the cost</a></li><li><a href="ray_tracing_explorer.html#safe-march">Safe steps: a bound on g replaces the fixed step</a></li><li><a href="ray_tracing_explorer.html#no-bracket">Without the bracket: some wrong roots</a></li><li><a href="ray_tracing_explorer.html#safeguarded">Safeguarded Newton: no failures at Newton&#x27;s speed</a></li><li><a href="ray_tracing_explorer.html#start">Where Newton starts matters</a></li></ul></section>
+</div>
+<h2 class="sec">Heath Chapter 6 · Optimization</h2>
+<div class="cards">
+<section class="panel card"><div class="num">Heath Ch 6 · pricing, 1-D optimization</div><h2><a href="pricing_explorer.html">Best Price from Noisy Sales</a></h2><p>Fit a demand curve to noisy weekly sales by least squares, then find the revenue-maximizing price with golden section, Newton and a safeguarded search; bias, noise sensitivity and where to test prices. Based on the CSc 301 final project of Aung Latt (Fall 2026).</p><ul><li><a href="pricing_explorer.html#case">Case study: fit demand, then find the best price</a></li><li><a href="pricing_explorer.html#optimizers">Golden section vs Newton: speed and the rounding floor</a></li><li><a href="pricing_explorer.html#newton-min">Newton converges to a minimum</a></li><li><a href="pricing_explorer.html#two-peaks">Two peaks: the best price is at an endpoint</a></li><li><a href="pricing_explorer.html#noise">Noisy data: linear vs quadratic (Monte Carlo)</a></li><li><a href="pricing_explorer.html#design">Where to test prices: both sides of the optimum</a></li></ul></section>
+</div>
+<footer><div class="fl"><b>Textbooks:</b> M. T. Heath, <i>Scientific Computing: An Introductory Survey</i>, revised 2nd ed., SIAM, 2018 · J. Stewart, D. Clegg and S. Watson, <i>Calculus: Early Transcendentals</i>, 9th ed., Cengage, 2021 · S. Boyd and L. Vandenberghe, <a href="https://web.stanford.edu/~boyd/vmls/"><i>Introduction to Applied Linear Algebra: Vectors, Matrices, and Least Squares</i></a> (VMLS), Cambridge University Press, 2018.</div><div class="fl"><b>Disclaimer:</b> Original code written for CSc 302/303 (CCNY); numerics checked against NumPy and SciPy.</div></footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,719 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ray Tracing Implicit Surfaces</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Spline+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Ray tracing implicit surfaces. Each pixel's ray P(t) = O + tD hits the surface F = 0 at the first positive root of g(t) = F(O + tD).
+   A bounding sphere and a march along the ray give a bracket; bisection, Newton, the secant method and a safeguarded Newton refine it.
+   Reference roots from the quartic polynomial. Based on a CSc 301 (Fall 2026) final project, included with the student's permission.
+   Layout follows chess_explorer.html and string_art_explorer.html. */
+:root {
+  --bg: #F6F8FB; --surface: #FFFFFF; --ink: #1F2433; --muted: #5B6478; --line: #D9DEE7; --focus: #0072B2;
+  --m-bis: #7C8597; --m-newton: #009E73; --m-secant: #E69F00; --m-safe: #0072B2; --m-nfree: #CC79A7; --m-sfree: #D55E00; --c-fail: #FF007F; --c-wrong: #E69F00; --c-skip: #D55E00;
+  --grid: #E8ECF2; --ghost: #7C8597; --board: #FFFFFF; --thread: #11141C; --nail: #8A6D3B;
+  --ok: #1E7F4F; --warn: #A35A00; --bad: #B3261E;
+  --display: "Spline Sans", "Segoe UI", system-ui, sans-serif;
+  --body: "Spline Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121722; --surface: #1A2130; --ink: #E6EAF2; --muted: #9AA4B8; --line: #2D3648; --focus: #56B4E9;
+  --m-bis: #8892A6; --m-newton: #2DC79A; --m-secant: #F5B935; --m-safe: #56B4E9; --m-nfree: #E39BC6; --m-sfree: #FF8A4C; --c-fail: #FF3D9A; --c-wrong: #F5B935; --c-skip: #FF8A4C;
+  --grid: #222A3A; --ghost: #8892A6; --board: #F3F1EA; --thread: #11141C; --nail: #8A6D3B;
+  --ok: #5BD69A; --warn: #F5B935; --bad: #FF7A70; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #121722; --surface: #1A2130; --ink: #E6EAF2; --muted: #9AA4B8; --line: #2D3648; --focus: #56B4E9;
+  --m-bis: #8892A6; --m-newton: #2DC79A; --m-secant: #F5B935; --m-safe: #56B4E9; --m-nfree: #E39BC6; --m-sfree: #FF8A4C; --c-fail: #FF3D9A; --c-wrong: #F5B935; --c-skip: #FF8A4C;
+  --grid: #222A3A; --ghost: #8892A6; --board: #F3F1EA; --thread: #11141C; --nail: #8A6D3B;
+  --ok: #5BD69A; --warn: #F5B935; --bad: #FF7A70; color-scheme: dark }
+
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { background: var(--bg); color: var(--ink); font: 15px/1.5 var(--body); margin: 0 }
+.wrap { max-width: 1560px; margin: 0 auto; padding-inline: 20px; padding-block: 14px 28px; display: grid; gap: 12px }
+header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 20px }
+h1 { font: 700 1.55rem/1.15 var(--display); margin: 0; letter-spacing: -0.01em; text-wrap: balance }
+.sub { color: var(--muted); margin: 0; font-size: 0.92rem }
+.scenario { display: grid; gap: 2px; border-left: 3px solid var(--focus); padding-left: 10px }
+.problem { margin: 0; max-width: 76em; font-size: 0.95rem; line-height: 1.5 }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-width: 0 }
+canvas { display: block; width: 100%; touch-action: none }
+.figs canvas.art { aspect-ratio: 1 / 1; max-width: 100%; cursor: crosshair; image-rendering: pixelated }
+.figs canvas.tiles { aspect-ratio: 3 / 2; max-width: 100% }
+.figs canvas.chart { aspect-ratio: 16 / 10; max-width: 100% }
+.readout table { font-size: 0.8rem } .readout th, .readout td { padding: 4px 5px } .readout th { white-space: normal; vertical-align: bottom }
+.readout th { text-transform: none; letter-spacing: 0; font-size: 0.75rem }
+.readout td:last-child { white-space: normal; color: var(--muted); font-size: 0.75rem }
+.hint { display: flex; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap; font-size: 0.85rem; color: var(--muted); margin-top: 8px }
+.mono, td.num, .val { font-family: var(--mono); font-variant-numeric: tabular-nums }
+.eq { font-family: var(--mono); font-size: 0.8rem; color: var(--muted); margin-top: 6px; overflow-wrap: anywhere }
+.note { font-size: 0.9rem; margin-top: 6px }
+.small-note { color: var(--muted); font-size: 0.82rem }
+.section-label { font-size: 0.72rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px }
+select, button, input[type=range] { font: inherit; color: inherit }
+select { width: 100%; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg) }
+.methods { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px }
+.chip { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; user-select: none; font-size: 0.85rem }
+.chip input { accent-color: var(--chip); margin: 0 }
+.chip .sw { width: 14px; height: 4px; border-radius: 2px; background: var(--chip); flex: none }
+.chip:has(input:checked) { border-color: var(--chip) }
+.chip.off { opacity: 0.5 }
+.row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 10px }
+.row label { font-size: 0.88rem }
+.row input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--focus) }
+.check { display: flex; align-items: center; gap: 8px; font-size: 0.85rem }
+.check input { accent-color: var(--focus); margin: 0 }
+fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px 8px; margin: 0; display: grid; gap: 6px; min-width: 0 }
+legend { font-size: 0.8rem; font-weight: 600; padding: 0 4px; color: var(--muted) }
+.play { display: flex; flex-wrap: wrap; gap: 8px }
+button { padding: 5px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); cursor: pointer; font-weight: 600 }
+button.primary { background: var(--ink); color: var(--surface); border-color: var(--ink) }
+button.small { padding: 3px 9px; font-size: 0.85rem }
+button:focus-visible, select:focus-visible, input:focus-visible, .chip:focus-within { outline: 2px solid var(--focus); outline-offset: 2px }
+.tablewrap { overflow-x: auto }
+table { border-collapse: collapse; width: 100%; font-size: 0.86rem }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap }
+th { font-weight: 600; color: var(--muted); font-size: 0.72rem; letter-spacing: 0.04em; text-transform: uppercase }
+td.num { text-align: right }
+.name { display: flex; align-items: center; gap: 8px; white-space: normal }
+.name .sw { width: 14px; height: 4px; border-radius: 2px; background: var(--chip); flex: none }
+.try { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; font-size: 0.9rem }
+.legendline { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.8rem; color: var(--muted) }
+.legendline span::before { content: ""; display: inline-block; width: 16px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; background: var(--c) }
+.legendline span.dash::before { background: repeating-linear-gradient(90deg, var(--c) 0 5px, transparent 5px 8px) }
+.legendline span.dot::before { width: 7px; height: 7px; border-radius: 50% }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 8px }
+.toolbar select { width: auto; max-width: 100% }
+.figs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start }
+.figs > .panel { height: 100% }
+.controls { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: start; gap: 10px 12px }
+.controls .col { display: grid; gap: 10px; align-content: start; min-width: 0 }
+.setup { display: grid; gap: 6px; margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line) }
+.setrow { display: grid; grid-template-columns: 5.2em minmax(0, 1fr) auto; align-items: center; gap: 8px }
+.setrow .section-label { margin: 0 }
+.setrow select { width: 100%; padding: 4px 6px }
+.setrow:nth-child(2) { grid-template-columns: 5.2em minmax(0, 1fr) }
+.sliders { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 12px }
+.sliders .row label { font-size: 0.8rem } .sliders .val { font-size: 0.8rem }
+.controls { grid-template-columns: 2fr 1fr }
+.readout table { font-size: 0.78rem }
+.figs canvas.art { max-width: 400px; margin: 0 auto }
+.figs canvas.chart { aspect-ratio: 16 / 9 }
+.strip { display: grid; grid-template-columns: minmax(0, 3.2fr) repeat(4, minmax(0, 1fr)); gap: 8px 16px; align-items: start; padding: 8px 12px }
+.sgroup { display: grid; gap: 4px; min-width: 0 } .sgroup .section-label { margin: 0 } .sgroup select { padding: 4px 6px }
+.strip .methods { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 6px } .strip .chip { padding: 2px 8px; font-size: 0.8rem }
+.strip .row label { font-size: 0.8rem }
+@media (max-width: 1180px) { .strip { grid-template-columns: repeat(2, minmax(0, 1fr)) } .strip .sgroup:first-child { grid-column: 1 / -1 } }
+.ack { font-size: 0.88rem; color: var(--muted) }
+.ack b { color: var(--ink); font-weight: 600 }
+.busy { color: var(--warn) }
+@media (max-width: 1180px) { .figs { grid-template-columns: repeat(2, minmax(0, 1fr)) } .controls { grid-template-columns: minmax(0, 1fr) } }
+@media (max-width: 760px) { .figs, .controls { grid-template-columns: minmax(0, 1fr) } .wrap { padding-inline: 16px } }
+</style>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Ray Tracing Implicit Surfaces</h1>
+      <p class="sub">Drawing a 3-D shape by finding, for every pixel, the first positive root of g(t) = F(O + tD): bracketing by marching, then bisection, Newton, secant and safeguarded Newton</p>
+    </div>
+  </header>
+  <p class="problem"><b>The problem.</b> A ray tracer draws a 3-D scene by sending a ray from the camera through every pixel and finding where it first hits an object. For a surface given implicitly by F(x, y, z) = 0, substituting the ray P(t) = O + tD (camera position O, unit direction D) gives a function of one variable, g(t) = F(O + tD). Its roots are the points where the ray crosses the surface, and the pixel shows the <i>smallest positive</i> root. A sphere gives a quadratic, but the torus and the tanglecube give quartics, and a ray can cross them up to four times. A 200 × 200 picture means 40,000 root-finding problems, so the solver must be fast, and it must find the first root. Otherwise the picture has holes or shows the back of the object.</p>
+  <div class="scenario"><p class="sub mono" id="status">loading…</p><p class="problem" id="scennote"></p></div>
+
+  <div class="panel strip">
+    <div class="sgroup"><p class="section-label">Solvers</p><div class="methods" id="methods"></div></div>
+    <div class="sgroup narrow"><label for="start" class="section-label">Newton starts at</label><select id="start"><option value="a">left end a</option><option value="mid">midpoint</option><option value="b">right end b</option></select></div>
+    <div class="sgroup narrow"><label for="march" class="section-label">Bracket</label><select id="march"><option value="fixed">fixed steps Δt (project)</option><option value="safe">safe steps (bound on g)</option></select></div>
+    <div class="sgroup narrow"><div class="row"><label for="dt">marching step Δt</label><span class="val" id="dtval"></span><input type="range" id="dt" min="0" max="6" step="1" value="4"></div></div>
+    <div class="sgroup narrow"><div class="row"><label for="tol">tolerance</label><span class="val" id="tolval"></span><input type="range" id="tol" min="-14" max="-2" step="1" value="-10"></div></div>
+  </div>
+
+  <div class="figs">
+    <div class="panel">
+      <div class="setup">
+        <div class="setrow"><p class="section-label">Scenario</p><select id="scen" aria-label="Scenario"></select><button class="small" id="restorebtn">Restore</button></div>
+        <div class="setrow"><p class="section-label">Scene</p><select id="shape" aria-label="Shape">
+          <option value="sphere">Sphere x² + y² + z² = 1</option>
+          <option value="torus">Torus, R = 1, r = 0.4</option>
+          <option value="tanglecube">Tanglecube (scaled by 1/3)</option>
+        </select></div>
+        <div class="sliders">
+          <div class="row"><label for="res">pixels</label><span class="val" id="resval"></span><input type="range" id="res" min="0" max="3" step="1" value="2"></div>
+          <div class="row"><label for="elev">elevation</label><span class="val" id="elevval"></span><input type="range" id="elev" min="-80" max="80" step="1" value="32"></div>
+          <div class="row"><label for="azim">azimuth</label><span class="val" id="azimval"></span><input type="range" id="azim" min="-180" max="180" step="5" value="-90"></div>
+        </div>
+      </div>
+      <div class="toolbar">
+        <p class="section-label" style="margin:0">Picture</p>
+        <select id="imgsel" aria-label="Which solver's picture"></select>
+        <select id="colmode" aria-label="What the colors show">
+          <option value="shade">shaded</option>
+          <option value="status">status of every pixel</option>
+          <option value="iters">iterations per pixel</option>
+        </select>
+      </div>
+      <canvas class="art" id="img" aria-label="Rendered picture. Click a pixel to follow its ray."></canvas>
+      <div class="hint"><span id="pixinfo" class="mono">click a pixel to follow its ray</span></div>
+      <div class="legendline" id="imglegend"></div>
+    </div>
+    <div class="panel">
+      <div class="toolbar">
+        <p class="section-label" style="margin:0">Along the selected ray: g(t)</p>
+        <select id="zoom" aria-label="Range of t">
+          <option value="ray">inside the bounding sphere</option>
+          <option value="bracket">around the bracket</option>
+        </select>
+        <div class="play"><button class="primary small" id="playbtn">Play</button><button class="small" id="stepbtn">Step</button><button class="small" id="finishbtn">Finish</button><button class="small" id="resetbtn">Reset</button></div>
+      </div>
+      <canvas class="chart" id="ray" aria-label="g(t) along the selected ray with the marching points, the bracket and each solver's iterates"></canvas>
+      <div class="legendline" id="raylegend"></div>
+      <div class="note small-note" id="raynote"></div>
+    </div>
+    <div class="panel">
+      <div class="toolbar">
+        <p class="section-label" style="margin:0">View</p>
+        <select id="view" aria-label="What the third figure shows">
+          <option value="cost">Cost per pixel: marching + refinement</option>
+          <option value="march">Marching step Δt: skipped hits and cost</option>
+          <option value="conv">Selected ray: e<sub>k+1</sub> vs e<sub>k</sub></option>
+          <option value="orders">Convergence orders over all rays</option>
+          <option value="grazing">Grazing rays: iterations vs |cos θ|</option>
+        </select>
+      </div>
+      <canvas class="chart" id="study" aria-label="Study chart"></canvas>
+      <div class="legendline" id="studylegend"></div>
+      <div class="note small-note" id="studynote"></div>
+      <p class="section-label" style="margin-top:12px">Readout: all pixels</p>
+      <div class="tablewrap readout"><table><thead><tr><th>Method</th><th>first hit</th><th>failed</th><th>wrong root</th><th>iterations</th><th>g + g′ per hit</th><th>total per pixel</th></tr></thead><tbody id="readout"></tbody></table></div>
+      <div class="note small-note" id="readnote"></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <p class="section-label">Try this</p>
+    <ol class="try" id="trylist">
+      <li><a href="#sphere">Sphere</a>: all three solvers find the 14,704 hits. Bisection needs 27.0 iterations on average, which is what the bracket predicts: it starts with width Δt = 0.015 and must shrink it below 10<sup>−10</sup>, so log<sub>2</sub>(0.015 / 10<sup>−10</sup>) ≈ 27. Newton needs 3.75 and the secant method 4.08. Choose the view “Selected ray: e<sub>k+1</sub> vs e<sub>k</sub>” and press Play: the Newton dots follow the line C e<sub>k</sub><sup>2</sup> with C = 1/2 for the centre pixel.</li>
+      <li><a href="#torus">Torus</a>: Newton and the secant method each fail on 2 of 19,098 rays. On the selected pixel Newton starts at a = 4.7956 and its first step lands at t = 4.810633, just past b = 4.8106: the root is at 4.8105, so the step is nearly right, but it leaves the bracket and the rule of the project counts it as a failure. Press Step to follow Newton's single step and the secant iterates inside the bracket.</li>
+      <li><a href="#tanglecube">Tanglecube</a>: Newton fails on 16 rays and the secant method on 12; the failed pixels come in mirror pairs because the scene is symmetric. The grazing view shows that the Newton failures have |cos θ| between 0.147 and 0.830, so they are not grazing rays: Newton started at a overshoots the root by a little, as on the torus.</li>
+      <li><a href="#step">Larger marching step</a>: with Δt = 0.1 the march costs 27.6 evaluations per pixel instead of 174.9, but 72 hits are skipped (circled) and on 6 more rays the bracket holds a later crossing, so bisection converges to the wrong root. Move the marching-step slider: Δt = 0.2 skips 658 hits, Δt = 0.05 skips 26, Δt = 0.015 skips none. The selected ray enters and leaves a thin part of the surface (roots 4.9529 and 4.9741) between two marching points.</li>
+      <li><a href="#cost">Where the cost goes</a>: on the torus the march costs 144.7 evaluations per pixel, and the refinement adds 3.1 to 13.9. Bisection takes 7 times as many iterations as Newton, but the total cost per pixel differs by only 7 % (158.6 against 148.7).</li>
+      <li><a href="#safe-march">Safe steps</a>: on the tanglecube the march costs 10.7 evaluations per pixel instead of 174.9, and no hit is skipped. The brackets are also narrower, so Newton now never fails (2.94 iterations) and the total cost per pixel drops from about 177 to 12.6. Click a pixel and choose “inside the bounding sphere” to see the long steps far from the surface and the short ones near it.</li>
+      <li><a href="#no-bracket">Without the bracket</a>: if Newton may leave [a, b], it recovers all 16 failed rays. The secant method recovers 8 of its 12, but the other 4 converge to the second crossing, behind the first one: the picture would show the back of the surface. These 4 rays are grazing rays (|cos θ| from 0.011 to 0.051): the two roots of g are only about 0.01 apart. A wrong root is worse than a failure, because nothing reports it.</li>
+      <li><a href="#safeguarded">Safeguarded Newton</a> has no failures and needs 3.93 iterations on average, the same as Newton (3.92). Over all 11,052 rays it takes a bisection step only 18 times. On the selected ray the steps are 1B4N: one bisection step, then four Newton steps.</li>
+      <li><a href="#start">Starting point</a>: Newton started at the right end b fails on 614 rays (5.6 %); from the midpoint it fails on 150, and from a on 16. Safeguarded Newton has no failures from any of the three starts (4.00, 3.80 and 3.93 iterations).</li>
+      <li>Change the camera: choose the torus, elevation 60° and azimuth −45°, and the view “Marching step Δt”. Now Δt = 0.015 skips 2 hits and Δt = 0.01 skips 4, so a smaller step does not always skip fewer hits; only Δt = 0.005 skips none, at 430.6 evaluations per pixel. Safe steps skip none at 9.6 evaluations per pixel.</li>
+    </ol>
+  </div>
+
+  <div class="panel ack">
+    <p class="section-label">Acknowledgment and sources</p>
+    <p style="margin:0">This module is based on a CSc 301 (Fall 2026) final project at The City College of New York and is included with the student's permission. Further reading: T. Whitted, “An improved illumination model for shaded display”, <i>Comm. ACM</i> 23(6), 1980; D. Kalra and A. H. Barr, “Guaranteed ray intersections with implicit surfaces”, <i>SIGGRAPH</i> 1989; D. P. Mitchell, “Robust ray intersection with interval arithmetic”, <i>Graphics Interface</i> 1990; J. C. Hart, “Sphere tracing”, <i>The Visual Computer</i> 12, 1996; Heath §5.5 (bisection, Newton, secant, safeguarded methods).</p>
+  </div>
+</div>
+<script>
+// ======== CORE (pure numerics; no DOM) ========
+"use strict";
+const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+
+// ---------------------------------------------------------------- shapes: F(P), grad F(P), bounding radius
+const KT = 3;   // tanglecube scale: F(3P)
+const SHAPES = {
+  sphere: { label: "Sphere", bound: 1.5,
+    F: (x, y, z) => x * x + y * y + z * z - 1, G: (x, y, z) => [2 * x, 2 * y, 2 * z] },
+  torus: { label: "Torus", bound: 2,
+    F: (x, y, z) => { const s = x * x + y * y + z * z + 1 - 0.16; return s * s - 4 * (x * x + y * y); },
+    G: (x, y, z) => { const s = x * x + y * y + z * z + 1 - 0.16; return [4 * x * s - 8 * x, 4 * y * s - 8 * y, 4 * z * s]; } },
+  tanglecube: { label: "Tanglecube", bound: 2,
+    F: (x, y, z) => { const X = KT * x, Y = KT * y, Z = KT * z; return X ** 4 - 5 * X * X + Y ** 4 - 5 * Y * Y + Z ** 4 - 5 * Z * Z + 11.8; },
+    G: (x, y, z) => { const X = KT * x, Y = KT * y, Z = KT * z; return [KT * (4 * X ** 3 - 10 * X), KT * (4 * Y ** 3 - 10 * Y), KT * (4 * Z ** 3 - 10 * Z)]; } },
+};
+// coefficients of g(t) = F(O + tD) as a polynomial in t, highest degree first (degree 2 or 4)
+function polyCoeffs(shape, o, d) {
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  if (shape === "sphere") return [dot(d, d), 2 * dot(o, d), dot(o, o) - 1];
+  if (shape === "torus") { const A = dot(d, d), B = 2 * dot(o, d), C = dot(o, o) + 1 - 0.16, H = d[0] * d[0] + d[1] * d[1], J = 2 * (o[0] * d[0] + o[1] * d[1]), K = o[0] * o[0] + o[1] * o[1];
+    return [A * A, 2 * A * B, B * B + 2 * A * C - 4 * H, 2 * B * C - 4 * J, C * C - 4 * K]; }
+  const c = [0, 0, 0, 0, 11.8];
+  for (let i = 0; i < 3; i++) { const O = KT * o[i], D = KT * d[i];
+    c[0] += D ** 4; c[1] += 4 * O * D ** 3; c[2] += 6 * O * O * D * D - 5 * D * D; c[3] += 4 * O ** 3 * D - 10 * O * D; c[4] += O ** 4 - 5 * O * O; }
+  return c;
+}
+const horner = (c, t) => { let s = 0; for (const a of c) s = s * t + a; return s; };
+const deriv = c => c.slice(0, -1).map((a, i) => a * (c.length - 1 - i));
+// all real roots of a polynomial, by isolating them between the real roots of its derivative and bisecting (to rounding)
+function realRoots(c) {
+  while (c.length > 1 && c[0] === 0) c = c.slice(1);
+  const n = c.length - 1; if (n < 1) return [];
+  if (n === 1) return [-c[1] / c[0]];
+  const crit = realRoots(deriv(c)).sort((a, b) => a - b);
+  let B = 0; for (let i = 1; i <= n; i++) B = Math.max(B, Math.abs(c[i] / c[0])); B += 1;   // Cauchy bound
+  const pts = [-B, ...crit.filter(x => x > -B && x < B), B], roots = [];
+  for (let i = 0; i + 1 < pts.length; i++) {
+    let lo = pts[i], hi = pts[i + 1], flo = horner(c, lo), fhi = horner(c, hi);
+    if (flo === 0) { if (!roots.length || roots[roots.length - 1] !== lo) roots.push(lo); continue; }
+    if (flo * fhi > 0) continue;
+    for (let k = 0; k < 200; k++) { const m = 0.5 * (lo + hi); if (m <= lo || m >= hi) break; const fm = horner(c, m); if (fm === 0) { lo = hi = m; break; } if ((fm < 0) === (flo < 0)) { lo = m; flo = fm; } else hi = m; }
+    roots.push(0.5 * (lo + hi));
+  }
+  return roots;
+}
+
+// ---------------------------------------------------------------- camera and rays (as in the project: pinhole camera aimed at the origin)
+function camPos(elev, azim, dist) { const e = elev * Math.PI / 180, a = azim * Math.PI / 180; return [dist * Math.cos(e) * Math.cos(a), dist * Math.cos(e) * Math.sin(a), dist * Math.sin(e)]; }
+function makeRays(N, cam, fovDeg) {
+  const nrm = v => { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; }, cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const fwd = nrm(cam.map(v => -v)), right = nrm(cross(fwd, [0, 0, 1])), up = nrm(cross(right, fwd)), hw = Math.tan(fovDeg * Math.PI / 360);
+  const D = new Float64Array(3 * N * N);
+  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) { const u = (N === 1 ? 0 : -1 + 2 * j / (N - 1)) * hw, v = (N === 1 ? 0 : 1 - 2 * i / (N - 1)) * hw;
+    const d = nrm([fwd[0] + u * right[0] + v * up[0], fwd[1] + u * right[1] + v * up[1], fwd[2] + u * right[2] + v * up[2]]), q = 3 * (i * N + j); D[q] = d[0]; D[q + 1] = d[1]; D[q + 2] = d[2]; }
+  return { N, O: cam.slice(), D, light: nrm([-0.5, -1, 1]) };
+}
+
+// ---------------------------------------------------------------- one ray: g, g', counters
+class Ray {
+  constructor(shape, o, d) { this.s = SHAPES[shape]; this.name = shape; this.o = o; this.d = d; this.nf = 0; this.nd = 0; }
+  P(t) { return [this.o[0] + t * this.d[0], this.o[1] + t * this.d[1], this.o[2] + t * this.d[2]]; }
+  g(t) { this.nf++; const p = this.P(t); return this.s.F(p[0], p[1], p[2]); }
+  gp(t) { this.nd++; const p = this.P(t), G = this.s.G(p[0], p[1], p[2]); return G[0] * this.d[0] + G[1] * this.d[1] + G[2] * this.d[2]; }
+  g0(t) { const p = this.P(t); return this.s.F(p[0], p[1], p[2]); }
+  gp0(t) { const p = this.P(t), G = this.s.G(p[0], p[1], p[2]); return G[0] * this.d[0] + G[1] * this.d[1] + G[2] * this.d[2]; }
+  coeffs() { return this._c || (this._c = polyCoeffs(this.name, this.o, this.d)); }
+}
+// bounding sphere |P| = Rb: [t_in, t_out] with the cancellation-safe quadratic formula
+function boundIntersect(o, d, Rb) {
+  const a = d[0] * d[0] + d[1] * d[1] + d[2] * d[2], b = 2 * (o[0] * d[0] + o[1] * d[1] + o[2] * d[2]), c = o[0] * o[0] + o[1] * o[1] + o[2] * o[2] - Rb * Rb, disc = b * b - 4 * a * c;
+  if (disc < 0) return null; const q = -b - Math.sign(b || 1) * Math.sqrt(disc); if (q === 0) return null;
+  const t1 = 2 * c / q, t2 = c / (a * t1); return [Math.max(Math.min(t1, t2), 0), Math.max(t1, t2)];
+}
+// reference: smallest positive real root of the polynomial g
+function refRoot(r) { const pos = realRoots(r.coeffs()).filter(t => t > 0); return pos.length ? Math.min(...pos) : NaN; }
+
+// ---------------------------------------------------------------- finding the first bracket
+// fixed step: march from t_in in steps dt until g changes sign (as in the project). Records the points if `rec`.
+function marchFixed(r, tin, tout, dt, rec) {
+  let tp = tin, fp = r.g(tp); if (rec) rec.push([tp, fp]);
+  for (;;) { const tn = Math.min(tp + dt, tout), fn = r.g(tn); if (rec) rec.push([tn, fn]);
+    if (fp * fn < 0) return [tp, tn, fp, fn]; if (tn >= tout) return null; tp = tn; fp = fn; }
+}
+// safe step (Lipschitz/Taylor bound, after Kalra & Barr): with g(t + h) = sum q_k h^k, no root lies in [t, t + h) while sum_{k>=1} |q_k| h^k < |q_0|.
+// Each step needs the Taylor coefficients of g at t (counted as one evaluation). Below hmin it steps by hmin and checks the sign.
+function taylorShift(c, t) { const a = c.slice(), n = a.length - 1, q = [];
+  for (let k = 0; k <= n; k++) { for (let i = 1; i <= n - k; i++) a[i] += a[i - 1] * t; q.push(a[n - k]); } return q; }   // q[k] = g^(k)(t)/k!
+function safeStep(q) { const q0 = Math.abs(q[0]); if (q0 === 0) return 0;
+  const f = h => { let s = -q0, hk = 1; for (let k = 1; k < q.length; k++) { hk *= h; s += Math.abs(q[k]) * hk; } return s; };
+  let lo = 0, hi = Math.abs(q[1]) > 0 ? q0 / Math.abs(q[1]) : 1; while (f(hi) < 0) hi *= 2;
+  for (let k = 0; k < 40; k++) { const m = 0.5 * (lo + hi); if (f(m) < 0) lo = m; else hi = m; } return lo; }
+function marchSafe(r, tin, tout, hmin, rec) {
+  const c = r.coeffs(); let t = tin, ft = r.g(t); if (rec) rec.push([t, ft]);
+  for (let k = 0; k < 100000; k++) {
+    r.nf++; let h = safeStep(taylorShift(c, t)); r.nf--;   // the Taylor coefficients replace one evaluation of g
+    if (h < hmin) h = hmin;
+    const tn = Math.min(t + h, tout), fn = r.g(tn); if (rec) rec.push([tn, fn]);
+    if (ft * fn < 0) return [t, tn, ft, fn]; if (tn >= tout) return null; t = tn; ft = fn;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- refinement, one ray at a time; each returns {t, ok, it, xs, steps, why}
+// Stopping rule of the project: |g(t_k)| < tolF and |t_k − t_{k−1}| < tolT, at most maxit iterations.
+function bisection(r, a, b, o) {
+  let ga = r.g(a), t = a + (b - a) / 2, gt = r.g(t); const xs = [t];
+  for (let k = 1; k <= o.maxit; k++) {
+    const old = t; if (ga * gt <= 0) b = t; else { a = t; ga = gt; }
+    t = a + (b - a) / 2; gt = r.g(t); xs.push(t);
+    if (Math.abs(gt) < o.tolF && Math.abs(t - old) < o.tolT) return { t, ok: true, it: k, xs };
+  }
+  return { t, ok: false, it: o.maxit, xs, why: "iteration limit" };
+}
+function newton(r, a, b, o, bracketed = true) {
+  let t = o.start === "b" ? b : o.start === "mid" ? (a + b) / 2 : a, gt = r.g(t); const xs = [t];
+  for (let k = 1; k <= o.maxit; k++) {
+    const d = r.gp(t); if (!(Math.abs(d) >= 1e-12)) return { t, ok: false, it: k, xs, why: "g′ ≈ 0" };
+    const tn = t - gt / d;
+    if (bracketed && (tn < a || tn > b)) return { t, ok: false, it: k, xs, why: "left the bracket", tn };
+    if (!isFinite(tn)) return { t, ok: false, it: k, xs, why: "overflow" };
+    const dt = Math.abs(tn - t); t = tn; gt = r.g(t); xs.push(t);
+    if (Math.abs(gt) < o.tolF && dt < o.tolT) return { t, ok: true, it: k, xs };
+  }
+  return { t, ok: false, it: o.maxit, xs, why: "iteration limit" };
+}
+function secant(r, a, b, o, bracketed = true) {
+  let tp = a, t = b, gp = r.g(tp), gc = r.g(t); const xs = [tp, t];
+  for (let k = 1; k <= o.maxit; k++) {
+    const den = gc - gp; if (!(Math.abs(den) >= 1e-14)) return { t, ok: false, it: k, xs, why: "flat secant" };
+    const tn = t - gc * (t - tp) / den;
+    if (bracketed && (tn < a || tn > b)) return { t, ok: false, it: k, xs, why: "left the bracket", tn };
+    if (!isFinite(tn)) return { t, ok: false, it: k, xs, why: "overflow" };
+    const dt = Math.abs(tn - t), gn = r.g(tn); tp = t; gp = gc; t = tn; gc = gn; xs.push(t);
+    if (Math.abs(gc) < o.tolF && dt < o.tolT) return { t, ok: true, it: k, xs };
+  }
+  return { t, ok: false, it: o.maxit, xs, why: "iteration limit" };
+}
+// safeguarded Newton (as in rtsafe): keep a sign-change bracket; take the Newton step when it stays inside, otherwise the midpoint
+function safeNewton(r, a, b, o) {
+  let ga = r.g(a); r.g(b); let t = o.start === "b" ? b : o.start === "mid" ? (a + b) / 2 : a, gt = t === a ? ga : r.g(t); const xs = [t]; let steps = "";
+  for (let k = 1; k <= o.maxit; k++) {
+    const d = r.gp(t); let tn = Math.abs(d) >= 1e-12 ? t - gt / d : NaN, kind = "N";
+    if (!(tn >= a && tn <= b)) { tn = a + (b - a) / 2; kind = "B"; }
+    const dt = Math.abs(tn - t); t = tn; gt = r.g(t); xs.push(t); steps += kind;
+    if (ga * gt <= 0) b = t; else { a = t; ga = gt; }
+    if (Math.abs(gt) < o.tolF && dt < o.tolT) return { t, ok: true, it: k, xs, steps };
+  }
+  return { t, ok: false, it: o.maxit, xs, steps, why: "iteration limit" };
+}
+const SOLVERS = {
+  bis: (r, a, b, o) => bisection(r, a, b, o), newton: (r, a, b, o) => newton(r, a, b, o, true), secant: (r, a, b, o) => secant(r, a, b, o, true),
+  safe: (r, a, b, o) => safeNewton(r, a, b, o), newtonFree: (r, a, b, o) => newton(r, a, b, o, false), secantFree: (r, a, b, o) => secant(r, a, b, o, false) };
+
+// ---------------------------------------------------------------- render: march every ray, refine with each method, compare with the reference
+// o: {shape, rays, march: "fixed"|"safe", dt, hmin, methods: [...], tolF, tolT, maxit, start}
+function renderAll(o) {
+  const t0 = now(), { N, O, D } = o.rays, M = N * N, sh = SHAPES[o.shape];
+  const tref = new Float64Array(M).fill(NaN), A = new Float64Array(M).fill(NaN), B = new Float64Array(M).fill(NaN), entered = new Uint8Array(M);
+  let marchEv = 0;
+  for (let p = 0; p < M; p++) {
+    const d = [D[3 * p], D[3 * p + 1], D[3 * p + 2]], r = new Ray(o.shape, O, d); tref[p] = refRoot(r);
+    const bi = boundIntersect(O, d, sh.bound); if (!bi) continue; entered[p] = 1;
+    const br = o.march === "safe" ? marchSafe(r, bi[0], bi[1], o.hmin) : marchFixed(r, bi[0], bi[1], o.dt);
+    marchEv += r.nf; if (br) { A[p] = br[0]; B[p] = br[1]; }
+  }
+  const tMarch = now() - t0, res = {};
+  for (const m of o.methods) {
+    const t1 = now(), T = new Float64Array(M).fill(NaN), it = new Uint16Array(M), st = new Uint8Array(M);   // st: 0 no bracket, 1 correct, 2 failed, 3 wrong root
+    let nf = 0, nd = 0, maxErr = 0, nOk = 0, sumIt = 0, cnt = [0, 0, 0, 0], bis = 0;
+    for (let p = 0; p < M; p++) { if (!isFinite(A[p])) continue;
+      const r = new Ray(o.shape, O, [D[3 * p], D[3 * p + 1], D[3 * p + 2]]), s = SOLVERS[m](r, A[p], B[p], o);
+      nf += r.nf; nd += r.nd; it[p] = s.it; T[p] = s.t; if (s.steps) for (const ch of s.steps) if (ch === "B") bis++;
+      if (!s.ok) st[p] = 2; else { const e = Math.abs(s.t - tref[p]); if (isFinite(tref[p]) && e < 1e-6) { st[p] = 1; maxErr = Math.max(maxErr, e); } else st[p] = 3; nOk++; sumIt += s.it; }
+      cnt[st[p]]++;
+    }
+    res[m] = { T, it, st, nf, nd, maxErr, meanIt: nOk ? sumIt / nOk : NaN, correct: cnt[1], failed: cnt[2], wrong: cnt[3], bisSteps: bis, ms: now() - t1 };
+  }
+  let refHits = 0, bracketed = 0, skipped = 0, extra = 0;
+  for (let p = 0; p < M; p++) { const h = isFinite(tref[p]), b = isFinite(A[p]); if (h) refHits++; if (h && b) bracketed++; if (h && !b) skipped++; if (!h && b) extra++; }
+  return { N, M, tref, A, B, entered, marchEv, refHits, bracketed, skipped, extra, res, tMarch, ms: now() - t0 };
+}
+// marching study: skipped hits and evaluations per pixel for several steps (fixed) and for the safe step
+function marchStudy(shape, rays, dts, hmin) {
+  const { N, O, D } = rays, M = N * N, sh = SHAPES[shape], out = { fixed: [], safe: null };
+  const tref = new Float64Array(M); for (let p = 0; p < M; p++) tref[p] = refRoot(new Ray(shape, O, [D[3 * p], D[3 * p + 1], D[3 * p + 2]]));
+  const run = f => { let ev = 0, sk = 0; for (let p = 0; p < M; p++) { const d = [D[3 * p], D[3 * p + 1], D[3 * p + 2]], bi = boundIntersect(O, d, sh.bound); if (!bi) { if (isFinite(tref[p])) sk++; continue; }
+    const r = new Ray(shape, O, d), br = f(r, bi); ev += r.nf; if (!br && isFinite(tref[p])) sk++; } return [ev / M, sk]; };
+  for (const dt of dts) out.fixed.push([dt, ...run((r, bi) => marchFixed(r, bi[0], bi[1], dt))]);
+  out.safe = [hmin, ...run((r, bi) => marchSafe(r, bi[0], bi[1], hmin))];
+  return out;
+}
+// shading (Lambert, as in the project)
+function shadeAt(shape, rays, p, t) { const d = [rays.D[3 * p], rays.D[3 * p + 1], rays.D[3 * p + 2]], P = [rays.O[0] + t * d[0], rays.O[1] + t * d[1], rays.O[2] + t * d[2]];
+  let n = SHAPES[shape].G(P[0], P[1], P[2]); const l = Math.hypot(n[0], n[1], n[2]); n = n.map(v => v / l); const s = -Math.sign(n[0] * d[0] + n[1] * d[1] + n[2] * d[2]) || 1;
+  const L = rays.light; return 0.15 + 0.85 * Math.max(0, s * (n[0] * L[0] + n[1] * L[1] + n[2] * L[2])); }
+// |cos| of the angle between the ray and the surface normal at the hit: |g'(t*)| / |grad F|. Small = grazing ray.
+function grazing(shape, rays, p, t) { const d = [rays.D[3 * p], rays.D[3 * p + 1], rays.D[3 * p + 2]], P = [rays.O[0] + t * d[0], rays.O[1] + t * d[1], rays.O[2] + t * d[2]], G = SHAPES[shape].G(P[0], P[1], P[2]);
+  return Math.abs(G[0] * d[0] + G[1] * d[1] + G[2] * d[2]) / Math.hypot(G[0], G[1], G[2]); }
+
+// ---------------------------------------------------------------- drawing helpers (as in the other explorers)
+function fitCanvas(c) { const r = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } return dpr; }
+const nice = span => { const e = 10 ** Math.floor(Math.log10(span / 4)); return [1, 2, 2.5, 5, 10].map(f => f * e).find(s => span / s <= 7); };
+function frame(c, padL = 46) { const dpr = fitCanvas(c), W = c.width, H = c.height, pad = { l: padL * dpr, r: 10 * dpr, t: 18 * dpr, b: 22 * dpr };
+  const ctx = c.getContext("2d"); ctx.clearRect(0, 0, W, H); ctx.font = `${10 * dpr}px ${css("--mono")}`; return { dpr, W, H, pad, ctx }; }
+function linAxes(F, xr, yr, o = {}) {
+  const { dpr, W, H, pad, ctx } = F, X = x => pad.l + (x - xr[0]) / (xr[1] - xr[0]) * (W - pad.l - pad.r), Y = y => pad.t + (yr[1] - y) / (yr[1] - yr[0]) * (H - pad.t - pad.b);
+  ctx.strokeStyle = css("--grid"); ctx.lineWidth = dpr; ctx.fillStyle = css("--muted");
+  const sx = nice(xr[1] - xr[0]), sy = nice(yr[1] - yr[0]), xl = o.xfmt || (v => String(+v.toPrecision(6))), yl = o.yfmt || (v => String(+v.toPrecision(6)));
+  ctx.textAlign = "center"; for (let v = Math.ceil(xr[0] / sx) * sx; v <= xr[1] + 1e-9; v += sx) { ctx.beginPath(); ctx.moveTo(X(v), pad.t); ctx.lineTo(X(v), H - pad.b); ctx.stroke(); ctx.fillText(xl(v), X(v), H - pad.b + 13 * dpr); }
+  ctx.textAlign = "right"; for (let v = Math.ceil(yr[0] / sy) * sy; v <= yr[1] + 1e-12; v += sy) { ctx.beginPath(); ctx.moveTo(pad.l, Y(v)); ctx.lineTo(W - pad.r, Y(v)); ctx.stroke(); ctx.fillText(yl(v), pad.l - 4 * dpr, Y(v) + 3 * dpr); }
+  ctx.textAlign = "left"; if (o.ylab) ctx.fillText(o.ylab, pad.l, pad.t - 6 * dpr); if (o.xlab) { ctx.textAlign = "right"; ctx.fillText(o.xlab, W - pad.r, pad.t - 6 * dpr); ctx.textAlign = "left"; }
+  return { X, Y };
+}
+function logAxes(F, xr, yr, o = {}) {   // log10 ranges; o.xlin: linear x axis
+  const { dpr, W, H, pad, ctx } = F, X = o.xlin ? (x => pad.l + (x - xr[0]) / (xr[1] - xr[0]) * (W - pad.l - pad.r)) : (x => pad.l + (Math.log10(x) - xr[0]) / (xr[1] - xr[0]) * (W - pad.l - pad.r)),
+    Y = y => pad.t + (yr[1] - Math.log10(y)) / (yr[1] - yr[0]) * (H - pad.t - pad.b);
+  ctx.strokeStyle = css("--grid"); ctx.lineWidth = dpr; ctx.fillStyle = css("--muted"); ctx.textAlign = "center";
+  if (o.xlin) { const sx = nice(xr[1] - xr[0]); for (let v = Math.ceil(xr[0] / sx) * sx; v <= xr[1] + 1e-9; v += sx) { ctx.beginPath(); ctx.moveTo(X(v), pad.t); ctx.lineTo(X(v), H - pad.b); ctx.stroke(); ctx.fillText(String(+v.toPrecision(6)), X(v), H - pad.b + 13 * dpr); } }
+  else { const xs = Math.max(1, Math.ceil((xr[1] - xr[0]) / 8)); for (let e = Math.ceil(xr[0]); e <= xr[1]; e += xs) { ctx.beginPath(); ctx.moveTo(X(10 ** e), pad.t); ctx.lineTo(X(10 ** e), H - pad.b); ctx.stroke(); ctx.fillText(o.xfmt ? o.xfmt(e) : `1e${e}`, X(10 ** e), H - pad.b + 13 * dpr); } }
+  ctx.textAlign = "right"; const ys = Math.max(1, Math.ceil((yr[1] - yr[0]) / 8)); for (let e = Math.ceil(yr[0]); e <= yr[1]; e += ys) { ctx.beginPath(); ctx.moveTo(pad.l, Y(10 ** e)); ctx.lineTo(W - pad.r, Y(10 ** e)); ctx.stroke(); ctx.fillText(`1e${e}`, pad.l - 4 * dpr, Y(10 ** e) + 3 * dpr); }
+  ctx.textAlign = "left"; if (o.ylab) ctx.fillText(o.ylab, pad.l, pad.t - 6 * dpr); if (o.xlab) { ctx.textAlign = "right"; ctx.fillText(o.xlab, W - pad.r, pad.t - 6 * dpr); ctx.textAlign = "left"; }
+  return { X, Y };
+}
+function polyline(ctx, pts, col, lw, dpr, dash) { ctx.strokeStyle = col; ctx.lineWidth = lw * dpr; ctx.setLineDash(dash ? dash.map(v => v * dpr) : []); ctx.beginPath(); let pen = false;
+  for (const p of pts) { if (!p || !isFinite(p[0]) || !isFinite(p[1])) { pen = false; continue; } pen ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); pen = true; } ctx.stroke(); ctx.setLineDash([]); }
+function dotAt(ctx, x, y, r, col, edge) { ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI); ctx.fillStyle = col; ctx.fill(); if (edge) { ctx.strokeStyle = edge; ctx.lineWidth = r / 3; ctx.stroke(); } }
+const legend = items => items.map(([name, color, kind]) => `<span class="${kind || ""}" style="--c: var(${color})">${name}</span>`).join("");
+
+// ======== UI ========
+const RES = [100, 150, 200, 300], DTS = [0.2, 0.1, 0.05, 0.025, 0.015, 0.01, 0.005], HMIN = 1e-3, FOV = 35, CAM0 = [0, -4, 2.5], DIST = Math.hypot(4, 2.5);
+const METHODS = [
+  { id: "bis", name: "Bisection", short: "bisection", color: "--m-bis" },
+  { id: "newton", name: "Newton", short: "Newton", color: "--m-newton" },
+  { id: "secant", name: "Secant", short: "secant", color: "--m-secant" },
+  { id: "safe", name: "Safeguarded Newton", short: "safeguarded", color: "--m-safe" },
+  { id: "newtonFree", name: "Newton, no bracket", short: "Newton (free)", color: "--m-nfree" },
+  { id: "secantFree", name: "Secant, no bracket", short: "secant (free)", color: "--m-sfree" } ];
+const SCEN = {
+  "sphere": { label: "1 · Sphere: checking against the quadratic formula", shape: "sphere", methods: ["bis", "newton", "secant"], img: "newton", col: "shade", view: "conv", march: "fixed", dt: 4, pick: [100, 100], zoom: "bracket",
+    note: "For the sphere g(t) is a quadratic, so the reference hit is the cancellation-safe quadratic formula. The bounding sphere has radius 1.5, and every ray that enters it is marched in steps Δt = 0.015 until g changes sign." },
+  "torus": { label: "2 · Torus: bisection, Newton and secant", shape: "torus", methods: ["bis", "newton", "secant"], img: "newton", col: "iters", view: "orders", march: "fixed", dt: 4, pick: "fail:newton", zoom: "ray",
+    note: "g(t) is a quartic: a ray can cross the torus four times. The three solvers get the same bracket from the march and the same stopping rule, |g(t_k)| < 10⁻¹⁰ and |t_k − t_{k−1}| < 10⁻¹⁰. Newton starts at the left end a of the bracket; a Newton or secant step that leaves the bracket counts as a failure." },
+  "tanglecube": { label: "3 · Tanglecube: Newton and secant leave the bracket", shape: "tanglecube", methods: ["bis", "newton", "secant"], img: "newton", col: "status", view: "grazing", march: "fixed", dt: 4, pick: "fail:newton", zoom: "bracket",
+    note: "The tanglecube x⁴ − 5x² + y⁴ − 5y² + z⁴ − 5z² + 11.8 = 0 (scaled by 1/3) has six lobes and many silhouettes. Failed pixels are drawn in magenta and circled." },
+  "step": { label: "4 · A large marching step skips thin parts", shape: "tanglecube", methods: ["bis"], img: "bis", col: "status", view: "march", march: "fixed", dt: 1, pick: "skip", zoom: "ray",
+    note: "Marching in steps Δt = 0.1. If the ray enters and leaves the surface between two marching points, g has the same sign at both and the hit is never bracketed." },
+  "cost": { label: "5 · Marching dominates the cost", shape: "torus", methods: ["bis", "newton", "secant"], img: "secant", col: "shade", view: "cost", march: "fixed", dt: 4, pick: [100, 60], zoom: "ray",
+    note: "Count every evaluation of g and g′ per pixel: the march that finds the bracket, then the refinement inside it." },
+  "safe-march": { label: "6 · Safe steps: a bound on g replaces the fixed step", shape: "tanglecube", methods: ["bis", "newton", "secant"], img: "newton", col: "status", view: "cost", march: "safe", dt: 4, pick: [61, 60], zoom: "ray",
+    note: "Write g(t + h) = q₀ + q₁h + … + q₄h⁴ (Taylor coefficients at t). While |q₁|h + |q₂|h² + |q₃|h³ + |q₄|h⁴ < |q₀|, g(t + h) cannot change sign, so the step h is safe (the idea of Kalra and Barr's Lipschitz bounds). Far from the surface the steps are long; near it they shrink, and below 10⁻³ the march steps by 10⁻³ and checks the sign." },
+  "no-bracket": { label: "7 · Without the bracket: pixels recovered, but some wrong roots", shape: "tanglecube", methods: ["newton", "secant", "newtonFree", "secantFree"], img: "secantFree", col: "status", view: "grazing", march: "fixed", dt: 4, pick: "wrong:secantFree", zoom: "bracket",
+    note: "Like SciPy's root_scalar, the “no bracket” versions keep iterating when a step leaves [a, b]. Wrong roots (orange) converge, but to a hit behind the first one." },
+  "safeguarded": { label: "8 · Safeguarded Newton: no failures at Newton's speed", shape: "tanglecube", methods: ["bis", "newton", "safe"], img: "safe", col: "status", view: "cost", march: "fixed", dt: 4, pick: "fail:newton", zoom: "bracket",
+    note: "Keep the sign-change bracket and update it after every step; take the Newton step when it stays inside, otherwise the midpoint (a bisection step, as in Numerical Recipes' rtsafe)." },
+  "start": { label: "9 · Where Newton starts matters", shape: "tanglecube", methods: ["newton", "safe"], img: "newton", col: "status", view: "grazing", march: "fixed", dt: 4, start: "b", pick: "fail:newton", zoom: "bracket",
+    note: "Newton started at the right end b of each bracket instead of the left end a." },
+};
+const $ = id => document.getElementById(id);
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const fmt = v => v === 0 ? "0" : !isFinite(v) ? (v > 0 ? "∞" : "–") : (Math.abs(v) >= 1e5 || (Math.abs(v) < 1e-3 && v !== 0)) ? v.toExponential(2) : v.toPrecision(4);
+const sup = s => String(s).replace(/e([+-]?\d+)$/, (_, e) => ` × 10<sup>${+e}</sup>`);
+const fms = ms => ms < 1000 ? ms.toFixed(0) + " ms" : (ms / 1000).toFixed(1) + " s";
+const pct = (a, b) => !b ? "–" : (a > 0 && 100 * a / b < 0.01) ? "< 0.01 %" : (100 * a / b < 0.1 && a > 0 ? (100 * a / b).toFixed(2) : (100 * a / b).toFixed(1)) + " %";
+const S = { scen: "sphere", R: null, rays: null, sel: 0, k: Infinity, playing: false, cache: {} };
+
+const nRes = () => RES[+$("res").value], dtV = () => DTS[+$("dt").value], tolV = () => 10 ** +$("tol").value;
+const selected = () => METHODS.filter(m => $("m_" + m.id).checked).map(m => m.id);
+const camera = () => (+$("elev").value === 32 && +$("azim").value === -90) ? CAM0.slice() : camPos(+$("elev").value, +$("azim").value, DIST);
+const opts = () => ({ shape: $("shape").value, march: $("march").value, dt: dtV(), hmin: HMIN, methods: METHODS.map(m => m.id), tolF: tolV(), tolT: tolV(), maxit: 60, start: $("start").value });
+const colorOf = id => css(METHODS.find(m => m.id === id).color);
+const nameOf = id => id === "ref" ? "Reference (polynomial roots)" : METHODS.find(m => m.id === id).name;
+
+function recompute() {
+  const N = nRes(), cam = camera(), rk = N + "|" + cam.join(); if (!S.rays || S.rays.key !== rk) { S.rays = makeRays(N, cam, FOV); S.rays.key = rk; }
+  S.R = renderAll({ ...opts(), rays: S.rays }); S.study = {};
+}
+// ---------------------------------------------------------------- picking a pixel
+function pickPixel(spec) {
+  const R = S.R, N = R.N; if (Array.isArray(spec)) return Math.min(N - 1, Math.round(spec[0] * N / 200)) * N + Math.min(N - 1, Math.round(spec[1] * N / 200));
+  const [kind, m] = String(spec).split(":"); let best = -1;
+  for (let p = 0; p < R.M; p++) {
+    if (kind === "fail" && R.res[m] && R.res[m].st[p] === 2) { best = p; break; }
+    if (kind === "wrong" && R.res[m] && R.res[m].st[p] === 3) { best = p; break; }
+    if (kind === "skip" && isFinite(R.tref[p]) && !isFinite(R.A[p])) { best = p; break; }
+  }
+  return best >= 0 ? best : (N >> 1) * N + (N >> 1);
+}
+function rayInfo(p) {   // re-run the march and every selected solver on one ray, with histories
+  const R = S.R, rays = S.rays, d = [rays.D[3 * p], rays.D[3 * p + 1], rays.D[3 * p + 2]], o = opts(), sh = SHAPES[o.shape];
+  const r = new Ray(o.shape, rays.O, d), bi = boundIntersect(rays.O, d, sh.bound), rec = [], info = { p, d, bi, rec, roots: realRoots(r.coeffs()).filter(t => t > 0).sort((a, b) => a - b), tref: R.tref[p], runs: {} };
+  if (bi) { const br = o.march === "safe" ? marchSafe(r, bi[0], bi[1], HMIN, rec) : marchFixed(r, bi[0], bi[1], o.dt, rec); info.br = br; info.marchEv = r.nf;
+    if (br) for (const m of selected()) { const q = new Ray(o.shape, rays.O, d); info.runs[m] = { ...SOLVERS[m](q, br[0], br[1], o), nf: q.nf, nd: q.nd }; } }
+  info.ray = r; return info;
+}
+
+// ---------------------------------------------------------------- panel 1: the picture
+const PUBU = [[1, 70, 54], [2, 129, 138], [54, 144, 192], [166, 189, 219], [236, 231, 242]];   // PuBuGn_r-like ramp, dark to light
+const VIR = [[68, 1, 84], [59, 82, 139], [33, 145, 140], [94, 201, 98], [253, 231, 37]];
+const ramp = (st, v) => { v = Math.min(1, Math.max(0, v)) * (st.length - 1); const i = Math.min(st.length - 2, Math.floor(v)), f = v - i; return st[i].map((c, k) => Math.round(c + f * (st[i + 1][k] - c))); };
+const hex = h => { h = h.replace("#", ""); return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16)); };
+function drawImg() {
+  const c = $("img"), dpr = fitCanvas(c), ctx = c.getContext("2d"), W = c.width, H = c.height, R = S.R, N = R.N, id = $("imgsel").value, mode = $("colmode").value;
+  ctx.clearRect(0, 0, W, H); const off = document.createElement("canvas"); off.width = off.height = N; const oc = off.getContext("2d"), im = oc.createImageData(N, N);
+  const bg = hex(css("--bg").length === 7 ? css("--bg") : "#F6F8FB"), fail = hex(css("--c-fail")), wrong = hex(css("--c-wrong")), skip = hex(css("--c-skip")), gray = [190, 196, 206], marks = [];
+  const res = id === "ref" ? null : R.res[id], itMax = id === "bis" ? 36 : 10;
+  for (let p = 0; p < R.M; p++) {
+    let col = bg; const ref = isFinite(R.tref[p]);
+    if (!res) { if (ref) col = ramp(PUBU, shadeAt(R.shape || $("shape").value, S.rays, p, R.tref[p])); }
+    else { const st = res.st[p];
+      if (st === 0) { if (ref) { col = skip; marks.push([p, "skip"]); } }
+      else if (st === 2) { col = fail; marks.push([p, "fail"]); }
+      else if (st === 3) { col = mode === "iters" ? ramp(VIR, res.it[p] / itMax) : wrong; marks.push([p, "wrong"]); }
+      else col = mode === "shade" ? ramp(PUBU, shadeAt($("shape").value, S.rays, p, res.T[p])) : mode === "iters" ? ramp(VIR, res.it[p] / itMax) : gray.map(v => Math.round(v * (0.55 + 0.45 * shadeAt($("shape").value, S.rays, p, res.T[p])))); }
+    im.data.set([col[0], col[1], col[2], 255], 4 * p);
+  }
+  oc.putImageData(im, 0, 0); ctx.imageSmoothingEnabled = false; ctx.drawImage(off, 0, 0, W, H);
+  const px = W / N, cx = p => ((p % N) + 0.5) * px, cy = p => (Math.floor(p / N) + 0.5) * px;
+  if (marks.length <= 400) for (const [p, k] of marks) { ctx.strokeStyle = k === "fail" ? css("--c-fail") : k === "wrong" ? css("--c-wrong") : css("--c-skip"); ctx.lineWidth = 1.5 * dpr; ctx.beginPath(); ctx.arc(cx(p), cy(p), 6 * dpr, 0, 2 * Math.PI); ctx.stroke(); }
+  ctx.strokeStyle = css("--focus"); ctx.lineWidth = 1.5 * dpr; const x = cx(S.sel), y = cy(S.sel);
+  ctx.beginPath(); ctx.moveTo(x - 12 * dpr, y); ctx.lineTo(x - 4 * dpr, y); ctx.moveTo(x + 4 * dpr, y); ctx.lineTo(x + 12 * dpr, y); ctx.moveTo(x, y - 12 * dpr); ctx.lineTo(x, y - 4 * dpr); ctx.moveTo(x, y + 4 * dpr); ctx.lineTo(x, y + 12 * dpr); ctx.stroke();
+  const items = mode === "iters" && res ? [[`iterations: dark purple 0 → yellow ${itMax} or more`, "--m-safe"]] : [];
+  if (res) items.push(["failed (magenta)", "--c-fail", "dot"], ["wrong root (orange)", "--c-wrong", "dot"], ["hit skipped by the march", "--c-skip", "dot"]);
+  $("imglegend").innerHTML = legend(items) + (res && marks.length ? ` <span style="--c: transparent">${marks.length} marked pixel${marks.length === 1 ? "" : "s"}${marks.length <= 400 ? " (circled)" : ""}</span>` : "");
+}
+function pixText(p) {
+  const R = S.R, N = R.N, i = Math.floor(p / N), j = p % N, ref = R.tref[p], id = $("imgsel").value, res = R.res[id];
+  let s = `pixel (${i}, ${j}) · ` + (isFinite(ref) ? `first hit t* = ${ref.toFixed(6)}` : "no hit");
+  if (res && isFinite(R.A[p])) s += ` · ${METHODS.find(m => m.id === id).short}: ${["–", "correct", "failed", "wrong root"][res.st[p]]}, ${res.it[p]} it.`;
+  if (isFinite(ref)) s += ` · |cos θ| = ${grazing($("shape").value, S.rays, p, ref).toFixed(3)}`;
+  return s;
+}
+
+// ---------------------------------------------------------------- panel 2: g(t) along the selected ray
+function drawRay() {
+  const I = S.info, c = $("ray"), fr = frame(c, 54), { ctx, dpr } = fr; let leg = [], note = "";
+  if (!I.bi) { ctx.fillStyle = css("--muted"); ctx.font = `${12 * dpr}px ${css("--body")}`; ctx.textAlign = "center"; ctx.fillText("This ray misses the bounding sphere.", fr.W / 2, fr.H / 2); $("raylegend").innerHTML = ""; $("raynote").innerHTML = "The ray never enters the bounding sphere, so it is a miss without any evaluation of g."; return; }
+  const zoomB = $("zoom").value === "bracket" && I.br; let xr = zoomB ? [I.br[0] - 1.5 * (I.br[1] - I.br[0]), I.br[1] + 1.5 * (I.br[1] - I.br[0])] : [I.bi[0], I.bi[1]];
+  const ts = Array.from({ length: 601 }, (_, i) => xr[0] + (xr[1] - xr[0]) * i / 600), gs = ts.map(t => I.ray.g0(t)); let gm = 0; for (const v of gs) gm = Math.max(gm, Math.abs(v));
+  const s = Math.max(gm / 300, 1e-300), Ty = v => Math.asinh(v / s), ymax = Ty(gm) * 1.08;
+  const tick = [0]; for (let e = Math.ceil(Math.log10(s)); e <= Math.log10(gm) + 0.01; e += Math.max(1, Math.ceil((Math.log10(gm) - Math.log10(s)) / 4))) { const v = 10 ** e; if (Ty(v) < ymax) tick.push(v, -v); }
+  const { W, H, pad } = fr, X = t => pad.l + (t - xr[0]) / (xr[1] - xr[0]) * (W - pad.l - pad.r), Y = v => pad.t + (ymax - Ty(v)) / (2 * ymax) * (H - pad.t - pad.b);
+  ctx.strokeStyle = css("--grid"); ctx.lineWidth = dpr; ctx.fillStyle = css("--muted"); ctx.textAlign = "right";
+  for (const v of tick) { ctx.beginPath(); ctx.moveTo(pad.l, Y(v)); ctx.lineTo(W - pad.r, Y(v)); ctx.stroke(); ctx.fillText(v === 0 ? "0" : (Math.abs(v) >= 1e4 || Math.abs(v) < 1e-3 ? v.toExponential(0) : String(+v.toPrecision(3))), pad.l - 4 * dpr, Y(v) + 3 * dpr); }
+  const sx = nice(xr[1] - xr[0]); ctx.textAlign = "center"; for (let v = Math.ceil(xr[0] / sx) * sx; v <= xr[1] + 1e-12; v += sx) { ctx.beginPath(); ctx.moveTo(X(v), pad.t); ctx.lineTo(X(v), H - pad.b); ctx.stroke(); ctx.fillText(+v.toPrecision(6), X(v), H - pad.b + 13 * dpr); }
+  ctx.textAlign = "left"; ctx.fillText("g(t) (asinh scale)", pad.l, pad.t - 6 * dpr); ctx.textAlign = "right"; ctx.fillText("t", W - pad.r, pad.t - 6 * dpr);
+  ctx.strokeStyle = css("--ink"); ctx.lineWidth = dpr; ctx.beginPath(); ctx.moveTo(pad.l, Y(0)); ctx.lineTo(W - pad.r, Y(0)); ctx.stroke();
+  if (I.br) { ctx.fillStyle = css("--focus"); ctx.globalAlpha = 0.12; ctx.fillRect(X(I.br[0]), pad.t, Math.max(2 * dpr, X(I.br[1]) - X(I.br[0])), H - pad.t - pad.b); ctx.globalAlpha = 1; }
+  polyline(ctx, ts.map((t, i) => [X(t), Y(gs[i])]), css("--ink"), 1.6, dpr); leg.push(["g(t)", "--ink"]);
+  const mpts = I.rec.filter(q => q[0] >= xr[0] && q[0] <= xr[1]); if (mpts.length <= 600) for (const q of mpts) dotAt(ctx, X(q[0]), Y(q[1]), 2 * dpr, css("--ghost"));
+  leg.push([`${I.rec.length} marching points`, "--ghost", "dot"]);
+  for (const t of I.roots) if (t >= xr[0] && t <= xr[1]) { ctx.strokeStyle = css("--bad"); ctx.lineWidth = 1.5 * dpr; ctx.beginPath(); ctx.moveTo(X(t), Y(0) - 7 * dpr); ctx.lineTo(X(t), Y(0) + 7 * dpr); ctx.stroke(); }
+  if (I.roots.length) leg.push(["roots of g (first: the hit)", "--bad"]);
+  for (const [m, run] of Object.entries(I.runs)) { const col = colorOf(m), n = Math.min(run.xs.length, S.k + (m.startsWith("secant") ? 2 : 1)), pts = run.xs.slice(0, n).map(t => [X(t), Y(I.ray.g0(t))]);
+    polyline(ctx, pts, col, 1, dpr, [3, 3]); pts.forEach((q, i) => { if (q[0] >= pad.l - 2 && q[0] <= W - pad.r + 2) dotAt(ctx, q[0], Math.max(pad.t, Math.min(H - pad.b, q[1])), (i === n - 1 ? 4 : 3) * dpr, col, css("--surface")); });
+    if (run.tn !== undefined && n >= run.xs.length) { const xx = Math.max(pad.l, Math.min(W - pad.r, X(run.tn))); ctx.strokeStyle = col; ctx.lineWidth = 2 * dpr; ctx.beginPath(); ctx.moveTo(xx - 5 * dpr, Y(0) - 5 * dpr); ctx.lineTo(xx + 5 * dpr, Y(0) + 5 * dpr); ctx.moveTo(xx + 5 * dpr, Y(0) - 5 * dpr); ctx.lineTo(xx - 5 * dpr, Y(0) + 5 * dpr); ctx.stroke(); }
+    leg.push([nameOf(m), METHODS.find(q => q.id === m).color, "dot"]); }
+  $("raylegend").innerHTML = legend(leg) + (I.br ? ` <span style="--c: var(--focus)">bracket [a, b]</span>` : "");
+  const lines = [`Bounding sphere: t ∈ [${I.bi[0].toFixed(3)}, ${I.bi[1].toFixed(3)}]. ` + (I.br ? `The march needed ${I.marchEv} evaluations of g to find the bracket [${I.br[0].toFixed(4)}, ${I.br[1].toFixed(4)}].` : `The march found no sign change (${I.marchEv} evaluations)` + (isFinite(I.tref) ? `, although the ray hits at t* = ${I.tref.toFixed(4)}: the hit was skipped.` : ": a miss."))
+    + (I.roots.length ? ` Positive roots of g: ${I.roots.map(t => t.toFixed(4)).join(", ")}.` : "")];
+  for (const [m, run] of Object.entries(I.runs)) { const e = Math.abs(run.t - I.tref);
+    lines.push(`<b style="color:${colorOf(m)}">${nameOf(m)}</b>: ` + (run.ok ? (e < 1e-6 ? `t = ${run.t.toFixed(10)} after ${run.it} iteration${run.it === 1 ? "" : "s"}, error ${fmt(e)}` : `converged to t = ${run.t.toFixed(4)}, a root behind the first hit`) : `failed after ${run.it} iteration${run.it === 1 ? "" : "s"}: ${run.why}` + (run.tn !== undefined ? ` (step to t = ${isFinite(run.tn) ? run.tn.toFixed(6) : "∞"}, ×)` : ""))
+      + ` · ${run.nf} g` + (run.nd ? ` + ${run.nd} g′` : "") + (run.steps ? ` · steps ${run.steps.replace(/N+/g, x => x.length + "N").replace(/B+/g, x => x.length + "B")} (N Newton, B bisection)` : "") + "."); }
+  $("raynote").innerHTML = lines.join("<br>");
+}
+function drawTable() {
+  const R = S.R, rows = [], M = R.M;
+  for (const m of METHODS) { if (!$("m_" + m.id).checked) continue; const r = R.res[m.id], br = R.bracketed + R.extra;
+    rows.push(`<tr><td><span class="name" style="--chip: var(${m.color})"><span class="sw"></span>${m.name}</span></td><td class="num">${r.correct.toLocaleString("en-US")}</td><td class="num">${r.failed} <span class="small-note">(${pct(r.failed, br)})</span></td><td class="num">${r.wrong}</td><td class="num">${r.meanIt.toFixed(2)}</td><td class="num">${((r.nf + r.nd) / Math.max(1, br)).toFixed(1)}</td><td class="num">${((R.marchEv + r.nf + r.nd) / M).toFixed(1)}</td></tr>`); }
+  $("readout").innerHTML = rows.join("") || `<tr><td colspan="7">Select a solver.</td></tr>`;
+  const mk = $("march").value === "safe" ? `safe steps (minimum 10<sup>−3</sup>)` : `fixed steps Δt = ${dtV()}`;
+  $("readnote").innerHTML = `${R.N} × ${R.N} pixels, ${R.refHits.toLocaleString("en-US")} rays hit the shape. Marching with ${mk}: ${(R.marchEv / M).toFixed(1)} evaluations of g per pixel; ${R.bracketed.toLocaleString("en-US")} hits bracketed, <b>${R.skipped}</b> skipped. “First hit”: within 10<sup>−6</sup> of the reference root; iterations: mean over converged rays; total per pixel includes the march.`;
+}
+
+// ---------------------------------------------------------------- panel 3: studies
+function drawStudy() {
+  const v = $("view").value, c = $("study"), R = S.R; let leg = [], note = "";
+  const fr = frame(c, 50), { ctx, dpr } = fr, sel = selected();
+  const empty = msg => { ctx.fillStyle = css("--muted"); ctx.font = `${12 * dpr}px ${css("--body")}`; ctx.textAlign = "center"; ctx.fillText(msg, fr.W / 2, fr.H / 2); };
+  if (v === "cost") {
+    if (!sel.length) empty("Select a solver.");
+    else { const mv = R.marchEv / R.M, bars = sel.map(m => [m, (R.res[m].nf) / R.M, R.res[m].nd / R.M]), ymax = Math.max(...bars.map(b => mv + b[1] + b[2])) * 1.12;
+      const A = linAxes(fr, [0, bars.length], [0, ymax], { ylab: "evaluations per pixel", xfmt: () => "" }), w = (A.X(1) - A.X(0)) * 0.6;
+      bars.forEach(([m, f, d], i) => { const x = A.X(i + 0.5) - w / 2; let y0 = 0;
+        for (const [val, col, a] of [[mv, css("--ghost"), 0.55], [f, colorOf(m), 1], [d, colorOf(m), 0.45]]) { ctx.fillStyle = col; ctx.globalAlpha = a; ctx.fillRect(x, A.Y(y0 + val), w, A.Y(y0) - A.Y(y0 + val)); y0 += val; } ctx.globalAlpha = 1;
+        ctx.fillStyle = css("--ink"); ctx.textAlign = "center"; ctx.fillText(METHODS.find(q => q.id === m).short, A.X(i + 0.5), fr.H - fr.pad.b + 13 * dpr); ctx.fillText((mv + f + d).toFixed(1), A.X(i + 0.5), A.Y(y0) - 4 * dpr); });
+      leg = [["marching (g)", "--ghost"], ["refinement: g (method colour)", "--ink"], ["refinement: g′ (lighter shade)", "--muted"]];
+      const ref = bars.map(b => b[1] + b[2]); note = `The march costs ${mv.toFixed(1)} evaluations per pixel; the refinement costs ${Math.min(...ref).toFixed(1)} to ${Math.max(...ref).toFixed(1)}. ` + (mv > 2 * Math.max(...ref) ? `So the choice of solver changes the total by at most ${(100 * (Math.max(...ref) - Math.min(...ref)) / (mv + Math.min(...ref))).toFixed(1)} %: finding the bracket is the bottleneck. Switch the march to safe steps.` : `With safe steps the march is no longer the bottleneck, and the solver matters again.`); }
+  } else if (v === "march") {
+    const key = [$("shape").value, S.rays.key].join(); if (!S.cache.march || S.cache.march.key !== key) S.cache.march = { key, d: marchStudy($("shape").value, S.rays, DTS, HMIN) };
+    const d = S.cache.march.d, ev = d.fixed.map(r => r[1]).concat([d.safe[1]]), A = logAxes(fr, [Math.log10(0.004), Math.log10(0.25)], [Math.floor(Math.log10(Math.min(...ev))) , Math.ceil(Math.log10(Math.max(...ev)) + 0.2)], { ylab: "evaluations of g per pixel (march)", xlab: "Δt", xfmt: e => String(+(10 ** e).toPrecision(2)) });
+    polyline(ctx, d.fixed.map(r => [A.X(r[0]), A.Y(r[1])]), css("--m-bis"), 2, dpr); d.fixed.forEach(r => { dotAt(ctx, A.X(r[0]), A.Y(r[1]), (r[0] === dtV() ? 5 : 3.5) * dpr, r[2] ? css("--c-skip") : css("--m-bis"), css("--surface")); ctx.fillStyle = r[2] ? css("--c-skip") : css("--muted"); ctx.textAlign = "center"; ctx.fillText(r[2] ? `${r[2]} skipped` : "0", A.X(r[0]), A.Y(r[1]) - 8 * dpr); });
+    ctx.strokeStyle = css("--m-safe"); ctx.setLineDash([5 * dpr, 4 * dpr]); ctx.beginPath(); ctx.moveTo(fr.pad.l, A.Y(d.safe[1])); ctx.lineTo(fr.W - fr.pad.r, A.Y(d.safe[1])); ctx.stroke(); ctx.setLineDash([]);
+    leg = [["fixed step Δt (label: hits skipped)", "--m-bis"], [`safe steps: ${d.safe[1].toFixed(1)} per pixel, ${d.safe[2]} skipped`, "--m-safe", "dash"]];
+    const z = d.fixed.find(r => !r[2]); note = `Halving Δt doubles the cost of the march. With fixed steps, the largest step that skips no hit here is Δt = ${z ? z[0] : "–"} (${z ? z[1].toFixed(1) : "–"} evaluations per pixel). Safe steps skip ${d.safe[2]} hits with ${d.safe[1].toFixed(1)} evaluations per pixel, because they are long where g is far from zero.`;
+  } else if (v === "conv") {
+    const I = S.info, runs = Object.entries(I.runs).filter(([, r]) => r.ok && Math.abs(r.t - I.tref) < 1e-6);
+    if (!runs.length) empty("No solver converged to the first hit on this ray.");
+    else { const pairs = runs.map(([m, r]) => [m, r.xs.map(t => Math.abs(t - I.tref)).filter((e, i, a) => true)]).map(([m, e]) => [m, e.slice(0, -1).map((x, i) => [x, e[i + 1]]).filter(q => q[0] > 1e-15 && q[1] > 1e-15)]);
+      const A = logAxes(fr, [-14, 0], [-16, 0], { ylab: "e_{k+1}", xlab: "e_k" });
+      polyline(ctx, [[A.X(1e-14), A.Y(1e-14)], [A.X(1), A.Y(1)]], css("--grid"), 1, dpr);
+      const c = I.ray.coeffs(), g1 = horner(deriv(c), I.tref), g2 = horner(deriv(deriv(c)), I.tref), C = Math.abs(g2 / (2 * g1));
+      polyline(ctx, Array.from({ length: 50 }, (_, i) => { const e = 10 ** (-14 + 14 * i / 49); return [A.X(e), A.Y(Math.max(1e-16, C * e * e))]; }), colorOf("newton"), 1.2, dpr, [5, 4]);
+      polyline(ctx, Array.from({ length: 50 }, (_, i) => { const e = 10 ** (-14 + 14 * i / 49); return [A.X(e), A.Y(Math.max(1e-16, C ** 0.618 * e ** 1.618))]; }), colorOf("secant"), 1.2, dpr, [5, 4]);
+      for (const [m, pr] of pairs) { polyline(ctx, pr.map(q => [A.X(q[0]), A.Y(q[1])]), colorOf(m), 1.5, dpr); pr.forEach(q => dotAt(ctx, A.X(q[0]), A.Y(q[1]), 3.5 * dpr, colorOf(m), css("--surface"))); leg.push([nameOf(m), METHODS.find(q => q.id === m).color, "dot"]); }
+      leg.push([`Newton theory C e², C = |g″/2g′| = ${fmt(C)}`, "--m-newton", "dash"], ["secant theory C^0.618 e^1.618", "--m-secant", "dash"]);
+      note = `Errors against the reference root, one dot per step. On log–log axes a method of order p gives a line of slope p: bisection slope 1 (it halves the bracket, but its error is not monotone), Newton 2, secant 1.618. The constant C = |g″(t*)/(2g′(t*))| = ${fmt(C)} depends on the ray, so the theory lines are drawn with it, not with C = 1. Below about 10⁻¹³ the error reaches the rounding level of t.`; }
+  } else if (v === "orders") {
+    const key = [S.rays.key, JSON.stringify(opts()), sel.join()].join("|"); if (!S.study.orders || S.study.orders.key !== key) S.study.orders = { key, d: orderStudy() };
+    const d = S.study.orders.d, bins = 50, lo = 0.5, hi = 3, ms = Object.keys(d).filter(m => d[m].length);
+    if (!ms.length) empty("Select bisection, Newton or the secant method.");
+    else { const H = ms.map(m => { const h = new Array(bins).fill(0); for (const p of d[m]) h[Math.min(bins - 1, Math.max(0, Math.floor((p - lo) / (hi - lo) * bins)))]++; return h.map(v => v / d[m].length); });
+      const ymax = Math.max(...H.flat()) * 1.1, A = linAxes(fr, [lo, hi], [0, ymax], { ylab: "fraction of rays", xlab: "estimated order p", yfmt: v => v.toFixed(2) });
+      ms.forEach((m, k) => { polyline(ctx, H[k].flatMap((v, i) => [[A.X(lo + i * (hi - lo) / bins), A.Y(v)], [A.X(lo + (i + 1) * (hi - lo) / bins), A.Y(v)]]), colorOf(m), 2, dpr); leg.push([nameOf(m), METHODS.find(q => q.id === m).color]); });
+      for (const p of [1, 1.618, 2]) { ctx.strokeStyle = css("--muted"); ctx.setLineDash([2 * dpr, 3 * dpr]); ctx.beginPath(); ctx.moveTo(A.X(p), fr.pad.t); ctx.lineTo(A.X(p), fr.H - fr.pad.b); ctx.stroke(); ctx.setLineDash([]); }
+      const med = a => { const s = a.slice().sort((x, y) => x - y); return s[s.length >> 1]; };
+      note = `For every ray that converged to the first hit, p is estimated from the last three errors between 10⁻¹¹ and 10⁻²: p ≈ ln(e<sub>k+1</sub>/e<sub>k</sub>) / ln(e<sub>k</sub>/e<sub>k−1</sub>). Medians: ` + ms.map(m => `${nameOf(m)} ${med(d[m]).toFixed(2)} (${d[m].length.toLocaleString("en-US")} rays)`).join(", ") + ". Dotted lines: 1, 1.618 and 2. Bisection has no order in this sense: its error is not monotone, and only the bracket shrinks by exactly 1/2 per step. Newton's estimates sit at 2. The secant method reaches the tolerance in about four steps, so its last three errors are not yet in the asymptotic regime and its estimates spread above 1.618."; }
+  } else if (v === "grazing") {
+    const m = sel.find(x => x === $("imgsel").value) || sel.find(x => x !== "bis") || sel[0]; if (!m) { empty("Select a solver."); }
+    else { const r = R.res[m]; let itMax = 0; for (let p = 0; p < R.M; p++) if (r.st[p]) itMax = Math.max(itMax, r.it[p]);
+      const A0 = linAxes(fr, [-3, 0], [0, itMax + 1.5], { ylab: "iterations", xlab: "|cos θ| = |g′(t*)| / ‖∇F‖ (log scale)", xfmt: e => Math.abs(e - Math.round(e)) < 1e-9 ? String(+(10 ** e).toPrecision(1)) : "" }), A = { X: c => A0.X(Math.log10(c)), Y: A0.Y };
+      let nf = 0, cf = [], all = [];
+      for (let p = 0; p < R.M; p++) { if (!isFinite(R.A[p]) || !isFinite(R.tref[p])) continue; const cth = Math.max(1e-3, grazing($("shape").value, S.rays, p, R.tref[p])); all.push(cth);
+        if (r.st[p] === 1) { ctx.fillStyle = colorOf(m); ctx.globalAlpha = 0.18; ctx.fillRect(A.X(cth) - dpr, A.Y(r.it[p] + 0.6 * (((p * 2654435761) >>> 0) / 4294967296 - 0.5)) - dpr, 2 * dpr, 2 * dpr); ctx.globalAlpha = 1; }
+        else { nf++; cf.push(cth); const x = A.X(cth), y = A.Y(r.it[p]); ctx.strokeStyle = r.st[p] === 2 ? css("--c-fail") : css("--c-wrong"); ctx.lineWidth = 2 * dpr; ctx.beginPath(); ctx.moveTo(x - 4 * dpr, y - 4 * dpr); ctx.lineTo(x + 4 * dpr, y + 4 * dpr); ctx.moveTo(x + 4 * dpr, y - 4 * dpr); ctx.lineTo(x - 4 * dpr, y + 4 * dpr); ctx.stroke(); } }
+      all.sort((a, b) => a - b); cf.sort((a, b) => a - b);
+      leg = [[`${nameOf(m)}: converged (jittered)`, METHODS.find(q => q.id === m).color, "dot"], ["failed", "--c-fail"], ["wrong root", "--c-wrong"]];
+      note = `|cos θ| measures how directly the ray meets the surface: near 0 the ray grazes it, the root of g is nearly double, and it is ill-conditioned (an error δ in g moves the root by about δ/|g′(t*)|). Median |cos θ| over all hits: ${all[all.length >> 1].toFixed(2)}; 1 % of the hits have |cos θ| below ${all[Math.floor(all.length / 100)].toFixed(3)}. ` + (nf ? `The ${nf} failed or wrong pixels have |cos θ| from ${cf[0].toFixed(3)} to ${cf[cf.length - 1].toFixed(3)} (median ${cf[cf.length >> 1].toFixed(3)}): ` + (cf[cf.length >> 1] < 0.1 ? `these are grazing rays, where g has a second root just behind the first one.` : `failures happen where g has a second root or a turning point close to the first root, which is not always at a grazing hit.`) : "No pixel failed."); }
+  }
+  $("studylegend").innerHTML = legend(leg); $("studynote").innerHTML = note;
+}
+function orderStudy() {
+  const R = S.R, o = opts(), out = {}, rays = S.rays;
+  for (const m of selected().filter(x => ["bis", "newton", "secant", "safe"].includes(x))) { out[m] = [];
+    for (let p = 0; p < R.M; p++) { if (R.res[m].st[p] !== 1) continue; const r = new Ray(o.shape, rays.O, [rays.D[3 * p], rays.D[3 * p + 1], rays.D[3 * p + 2]]), s = SOLVERS[m](r, R.A[p], R.B[p], o);
+      const e = s.xs.map(t => Math.abs(t - R.tref[p])); let est = NaN;
+      for (let k = e.length - 1; k >= 2; k--) if (e[k] > 1e-11 && e[k - 1] < 1e-2 && e[k - 2] < 1e-1 && e[k - 1] > e[k] && e[k - 2] > e[k - 1]) { est = Math.log(e[k] / e[k - 1]) / Math.log(e[k - 1] / e[k - 2]); break; }
+      if (isFinite(est)) out[m].push(est); } }
+  return out;
+}
+
+// ---------------------------------------------------------------- header, labels, scenarios
+function scenText() {
+  const sc = SCEN[S.scen]; let txt = `<b>${sc.label}.</b> `;
+  const changed = $("shape").value !== sc.shape || +$("res").value !== 2 || +$("elev").value !== 32 || +$("azim").value !== -90 || $("march").value !== sc.march || +$("dt").value !== sc.dt || +$("tol").value !== -10 || $("start").value !== (sc.start || "a");
+  return txt + (changed ? `<i>Settings differ from the scenario; “Restore scenario” resets them.</i>` : sc.note);
+}
+function drawHeader() { const keys = Object.keys(SCEN), R = S.R;
+  $("status").textContent = `Scenario ${keys.indexOf(S.scen) + 1} of ${keys.length} · ${SHAPES[$("shape").value].label.toLowerCase()} · ${R.N} × ${R.N} rays · march + ${Object.keys(R.res).length} solvers + reference in ${fms(R.ms)}`;
+  $("status").classList.remove("busy"); $("scennote").innerHTML = scenText(); }
+function syncLabels() {
+  $("resval").textContent = `${nRes()} × ${nRes()}`; $("elevval").textContent = `${$("elev").value}°`; $("azimval").textContent = `${$("azim").value}°`;
+  $("dtval").textContent = dtV(); $("tolval").innerHTML = sup((tolV()).toExponential(0)); $("dt").disabled = $("march").value === "safe";
+}
+function fillImgSel(pref) { const ids = ["ref"].concat(selected()), cur = pref || $("imgsel").value;
+  $("imgsel").innerHTML = ids.map(id => `<option value="${id}">${id === "ref" ? "Reference" : nameOf(id)}</option>`).join(""); $("imgsel").value = ids.includes(cur) ? cur : ids[ids.length - 1]; }
+function selectPixel(p) { S.sel = p; S.info = rayInfo(p); S.k = Infinity; pause(); $("pixinfo").textContent = pixText(p); drawImg(); drawRay(); if ($("view").value === "conv") drawStudy(); }
+function drawAll() { drawImg(); drawRay(); drawTable(); drawStudy(); drawHeader(); }
+function run(pref, pick) { pause(); $("status").textContent = "computing…"; $("status").classList.add("busy");
+  clearTimeout(S.rt); S.rt = setTimeout(() => { const oldN = S.R ? S.R.N : 0; recompute(); fillImgSel(pref); if (pick !== undefined) S.sel = pickPixel(pick); else if (S.R.N !== oldN) S.sel = (S.R.N >> 1) * S.R.N + (S.R.N >> 1);
+    S.info = rayInfo(S.sel); S.k = Infinity; $("pixinfo").textContent = pixText(S.sel); syncLabels(); drawAll(); }, 30); }
+function loadScenario(key) { S.scen = key; const sc = SCEN[key]; $("scen").value = key;
+  $("shape").value = sc.shape; $("res").value = 2; $("elev").value = 32; $("azim").value = -90; $("march").value = sc.march; $("dt").value = sc.dt; $("tol").value = -10; $("start").value = sc.start || "a";
+  for (const m of METHODS) $("m_" + m.id).checked = sc.methods.includes(m.id); $("colmode").value = sc.col; $("view").value = sc.view; $("zoom").value = sc.zoom;
+  syncLabels(); run(sc.img, sc.pick); }
+// ---------------------------------------------------------------- playback of the iterates on the selected ray
+const maxK = () => Math.max(0, ...Object.values(S.info.runs || {}).map(r => r.xs.length));
+function play() { if (S.playing) return; if (S.k >= maxK()) S.k = 0; S.playing = true; $("playbtn").textContent = "Pause"; tick(); }
+function pause() { S.playing = false; $("playbtn").textContent = "Play"; clearTimeout(S.timer); }
+function tick() { if (!S.playing) return; S.k++; drawRay(); if (S.k >= maxK()) { pause(); return; } S.timer = setTimeout(tick, 600); }
+function buildControls() {
+  for (const [k, v] of Object.entries(SCEN)) { const o = document.createElement("option"); o.value = k; o.textContent = v.label; $("scen").append(o); }
+  for (const m of METHODS) { const l = document.createElement("label"); l.className = "chip"; l.style.setProperty("--chip", `var(${m.color})`);
+    l.innerHTML = `<input type="checkbox" id="m_${m.id}"><span class="sw"></span>${m.name}`; $("methods").append(l);
+    l.querySelector("input").addEventListener("change", () => { fillImgSel(); S.info = rayInfo(S.sel); S.study = {}; drawAll(); }); }
+  $("scen").addEventListener("change", () => { loadScenario($("scen").value); history.replaceState(null, "", "#" + $("scen").value); });
+  $("restorebtn").addEventListener("click", () => loadScenario(S.scen));
+  for (const id of ["res", "elev", "azim", "dt", "tol"]) { $(id).addEventListener("input", syncLabels); $(id).addEventListener("change", () => run()); }
+  for (const id of ["shape", "march", "start"]) $(id).addEventListener("change", () => { syncLabels(); run(); });
+  $("imgsel").addEventListener("change", () => { $("pixinfo").textContent = pixText(S.sel); drawImg(); if ($("view").value === "grazing") drawStudy(); });
+  $("colmode").addEventListener("change", drawImg); $("zoom").addEventListener("change", drawRay); $("view").addEventListener("change", drawStudy);
+  const pixAt = e => { const r = $("img").getBoundingClientRect(), N = S.R.N, j = Math.floor((e.clientX - r.left) / r.width * N), i = Math.floor((e.clientY - r.top) / r.height * N); return (i >= 0 && i < N && j >= 0 && j < N) ? i * N + j : -1; };
+  $("img").addEventListener("pointermove", e => { const p = pixAt(e); if (p >= 0) $("pixinfo").textContent = pixText(p); });
+  $("img").addEventListener("pointerleave", () => $("pixinfo").textContent = pixText(S.sel));
+  $("img").addEventListener("click", e => { const p = pixAt(e); if (p >= 0) selectPixel(p); });
+  $("playbtn").addEventListener("click", () => S.playing ? pause() : play()); $("stepbtn").addEventListener("click", () => { pause(); if (S.k >= maxK()) S.k = 0; S.k++; drawRay(); });
+  $("finishbtn").addEventListener("click", () => { pause(); S.k = Infinity; drawRay(); }); $("resetbtn").addEventListener("click", () => { pause(); S.k = 0; drawRay(); });
+  document.addEventListener("keydown", e => { if (e.target.matches("input, select, button")) return; if (e.code === "Space") { e.preventDefault(); S.playing ? pause() : play(); } });
+}
+buildControls();
+const hash = location.hash.replace("#", "");
+loadScenario(SCEN[hash] ? hash : "sphere");
+window.addEventListener("hashchange", () => { const h = location.hash.replace("#", ""); if (SCEN[h] && h !== S.scen) { loadScenario(h); window.scrollTo({ top: 0, behavior: "smooth" }); } });
+window.addEventListener("resize", () => { if (S.R) drawAll(); });
+try { window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => S.R && drawAll()); } catch (e) {}
+new MutationObserver(() => S.R && drawAll()).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+</script>
+</body>
+
+</html>
